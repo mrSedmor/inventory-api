@@ -1,6 +1,6 @@
 # 10: Reject a request whose Session ends while it runs
 
-Status: in-review
+Status: done
 Blocked by: 09
 Spec: `.scratch/authentication/spec.md`
 ADR: `docs/adr/0001-users-manage-only-users-they-cover.md`
