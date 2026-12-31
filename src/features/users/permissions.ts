@@ -12,9 +12,14 @@ export type KnownPermission = (typeof KNOWN_PERMISSIONS)[number];
 
 const GRANTABLE_PERMISSIONS = new Set<string>([
 	"*",
-	...KNOWN_PERMISSIONS.map((permission) => `${permission.split(":")[0]}:*`),
+	...KNOWN_PERMISSIONS.map(wildcardOf),
 	...KNOWN_PERMISSIONS,
 ]);
+
+/** Returns the wildcard over the resource of the Permission, such as `users:*`. */
+function wildcardOf(permission: string): string {
+	return `${permission.split(":")[0]}:*`;
+}
 
 /** A known Permission, `*`, or `resource:*` for a known resource. */
 export const permissionSchema = z
@@ -26,4 +31,20 @@ export const permissionSchema = z
 /** Checks for a single known Permission. Wildcards are not included. */
 export function isKnownPermission(value: unknown): value is KnownPermission {
 	return KNOWN_PERMISSIONS.some((permission) => permission === value);
+}
+
+/**
+ * Checks that the held Permissions grant every right that the others grant.
+ * Rights added later count too, so all single `users` Permissions do not cover `users:*`.
+ */
+export function coversPermissions(
+	held: readonly string[],
+	others: readonly string[],
+): boolean {
+	return others.every(
+		(permission) =>
+			held.includes("*") ||
+			held.includes(permission) ||
+			held.includes(wildcardOf(permission)),
+	);
 }

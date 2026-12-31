@@ -5,6 +5,7 @@ import type { Database } from "./db/database.ts";
 import {
 	createUser,
 	createUserSchema,
+	describeUser,
 	UsernameTakenError,
 } from "./features/users/users.ts";
 
@@ -62,7 +63,7 @@ async function runCreateUser(
 	try {
 		const { user, temporaryPassword } = await createUser(db, parsed.data);
 		logger.info(
-			{ actor: "cli", action: "user.create", target: user },
+			{ actor: "cli", action: "user.create", target: describeUser(user) },
 			"User created",
 		);
 		output.write(

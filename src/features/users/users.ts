@@ -8,7 +8,7 @@ import {
 	hashPassword,
 	verifyPassword,
 } from "./passwords.ts";
-import { permissionSchema } from "./permissions.ts";
+import { coversPermissions, permissionSchema } from "./permissions.ts";
 
 const TEMPORARY_PASSWORD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -66,13 +66,22 @@ export class UsernameTakenError extends Error {
 	}
 }
 
+export class PermissionNotHeldError extends Error {
+	constructor() {
+		super("You can grant only Permissions that you hold");
+	}
+}
+
 /**
  * Stores a new User and returns their Temporary Password, which cannot be read again.
- * Throws `UsernameTakenError` if the username exists.
+ * Throws `UsernameTakenError` if the username exists, and `PermissionNotHeldError` if the
+ * User with `actorId` does not hold all the Permissions. Without `actorId`, as in the CLI,
+ * any Permissions can be granted.
  */
 export async function createUser(
 	db: Database,
 	{ username, name, permissions }: CreateUserInput,
+	{ actorId }: { actorId?: number } = {},
 ) {
 	const temporaryPassword = generateTemporaryPassword();
 	const passwordHash = await hashPassword(temporaryPassword);
@@ -82,6 +91,14 @@ export async function createUser(
 	);
 
 	const user = db.transaction((tx) => {
+		// Read here, because the actor's Permissions can have changed during the hashing.
+		if (
+			actorId !== undefined &&
+			!coversPermissions(readPermissions(tx, actorId), permissions)
+		) {
+			throw new PermissionNotHeldError();
+		}
+
 		const created = tx
 			.insert(users)
 			.values({
@@ -92,7 +109,7 @@ export async function createUser(
 				createdAt,
 			})
 			.onConflictDoNothing({ target: users.username })
-			.returning({ id: users.id, username: users.username })
+			.returning(userColumns)
 			.get();
 		// The declared type of `get()` misses that a conflict returns no row.
 		if (!created) {
@@ -106,36 +123,71 @@ export async function createUser(
 				)
 				.run();
 		}
-		return created;
+		return toUser(created, permissions.toSorted());
 	});
 
 	return { user, temporaryPassword };
 }
 
+/** The columns that a `User` is built from. */
+const userColumns = {
+	id: users.id,
+	username: users.username,
+	name: users.name,
+	active: users.active,
+	temporaryPasswordExpiresAt: users.temporaryPasswordExpiresAt,
+};
+
 export function findUserById(db: Database, id: number): User | undefined {
-	const row = db
-		.select({
-			id: users.id,
-			username: users.username,
-			name: users.name,
-			active: users.active,
-			temporaryPasswordExpiresAt: users.temporaryPasswordExpiresAt,
-		})
-		.from(users)
-		.where(eq(users.id, id))
-		.get();
+	const row = db.select(userColumns).from(users).where(eq(users.id, id)).get();
 	if (!row) {
 		return undefined;
 	}
 
-	const permissions = db
+	return toUser(row, readPermissions(db, id));
+}
+
+function readPermissions(
+	db: Pick<Database, "select">,
+	userId: number,
+): string[] {
+	return db
 		.select({ permission: userPermissions.permission })
 		.from(userPermissions)
-		.where(eq(userPermissions.userId, id))
+		.where(eq(userPermissions.userId, userId))
 		.orderBy(userPermissions.permission)
 		.all()
 		.map(({ permission }) => permission);
-	const { temporaryPasswordExpiresAt, ...user } = row;
+}
+
+/** Returns all Users in the order of their creation. */
+export function listUsers(db: Database): User[] {
+	const permissionsByUser = new Map<number, string[]>();
+	for (const { userId, permission } of db
+		.select()
+		.from(userPermissions)
+		.orderBy(userPermissions.permission)
+		.all()) {
+		const permissions = permissionsByUser.get(userId) ?? [];
+		permissions.push(permission);
+		permissionsByUser.set(userId, permissions);
+	}
+
+	return db
+		.select(userColumns)
+		.from(users)
+		.orderBy(users.id)
+		.all()
+		.map((row) => toUser(row, permissionsByUser.get(row.id) ?? []));
+}
+
+function toUser(
+	{
+		temporaryPasswordExpiresAt,
+		...user
+	}: Pick<typeof users.$inferSelect, keyof typeof userColumns>,
+	permissions: string[],
+): User {
 	return {
 		...user,
 		permissions,

@@ -5,10 +5,14 @@ import { errorHandler } from "../../errors.ts";
 import { createProtectedRouter } from "./protected-router.ts";
 
 /** Builds an app with the router, as if a User had sent the request with a Session. */
-function createTestApp(router: Router, mustChangePassword: boolean) {
+function createTestApp(
+	router: Router,
+	mustChangePassword: boolean,
+	permissions: string[] = [],
+) {
 	const app = express();
 	app.use((_req, res, next) => {
-		res.locals.user = { mustChangePassword };
+		res.locals.user = { mustChangePassword, permissions };
 		next();
 	});
 	app.use(router);
@@ -37,7 +41,7 @@ test("a route without a list of Permissions is an error at startup", () => {
 });
 
 test.each(["get", "post", "put"] as const)(
-	"a %s route runs with an empty list and is denied with a non-empty one",
+	"without Permissions, a %s route runs with an empty list and is denied with a non-empty one",
 	async (method) => {
 		const protectedRouter = createProtectedRouter();
 		const deniedHandler = vi.fn();
@@ -58,6 +62,19 @@ test.each(["get", "post", "put"] as const)(
 		expect(deniedHandler).not.toHaveBeenCalled();
 	},
 );
+
+test("a User must hold all Permissions of a route", async () => {
+	const { get, router } = createProtectedRouter();
+	get("/both", ["users:read", "users:create"], (_req, res) => {
+		res.json("done");
+	});
+
+	const one = createTestApp(router, false, ["users:read"]);
+	const both = createTestApp(router, false, ["users:read", "users:create"]);
+
+	expect((await request(one).get("/both")).status).toBe(403);
+	expect((await request(both).get("/both")).status).toBe(200);
+});
 
 test.each(["get", "post", "put"] as const)(
 	"a %s route is closed to a User with a Temporary Password unless it states otherwise",

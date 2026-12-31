@@ -10,6 +10,7 @@ import { authenticate } from "./features/auth/authenticate.ts";
 import { deleteExpiredSessions } from "./features/auth/sessions.ts";
 import { healthRouter } from "./features/health/health.router.ts";
 import { createMeRouter } from "./features/users/me.router.ts";
+import { createUsersRouter } from "./features/users/users.router.ts";
 import { createRequestLogger } from "./logger.ts";
 
 export interface AppDependencies {
@@ -38,6 +39,7 @@ export function createApp({ db, logger, trustProxy = 0 }: AppDependencies) {
 
 	app.use(createLogoutRouter(db));
 	app.use(createMeRouter(db));
+	app.use(createUsersRouter(db));
 
 	app.use(notFoundHandler);
 	app.use(errorHandler);

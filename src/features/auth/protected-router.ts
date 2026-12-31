@@ -1,6 +1,7 @@
 import { type Request, type Response, Router } from "express";
 import { ApiError } from "../../errors.ts";
 import {
+	coversPermissions,
 	isKnownPermission,
 	type KnownPermission,
 } from "../users/permissions.ts";
@@ -59,8 +60,7 @@ export function createProtectedRouter() {
 							"Replace the Temporary Password first",
 						);
 					}
-					// The User's Permissions are not compared yet, so any requirement denies access.
-					if (permissions.length > 0) {
+					if (!coversPermissions(user.permissions, permissions)) {
 						throw new ApiError(403, "FORBIDDEN", "Permission denied");
 					}
 					next();

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes and a command that creates Users, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing and creating Users, but no business features.
 
 ## Requirements
 
@@ -77,6 +77,24 @@ curl -i -X PUT http://127.0.0.1:3000/me/password \
 
 The new password must have 12 to 128 characters and differ from the current one. A change returns `204` and ends the User's other Sessions.
 
+## Managing Users
+
+| Endpoint | Permission | Result |
+| --- | --- | --- |
+| `GET /users` | `users:read` | `200` and a list of all Users |
+| `POST /users` | `users:create` | `201`, the new User and a Temporary Password |
+
+```sh
+curl -i http://127.0.0.1:3000/users \
+  -H "Cookie: __Host-session=<token>" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"boris","name":"Boris Brown","permissions":["users:read"]}'
+```
+
+The response has the fields `user` and `temporaryPassword`. The Temporary Password is shown only once. `permissions` is required, but can be an empty list.
+
+`*` grants everything and `users:*` grants every action on Users, including ones added later. Users can grant only Permissions that they hold, otherwise the response is `403 FORBIDDEN`. For `users:*`, they need `users:*` or `*`: all single `users` Permissions are not enough. The CLI does not have this limit.
+
 ## Adding an endpoint
 
 Register the route with `createProtectedRouter` and state its required Permissions. An empty list means that a Session is enough:
@@ -89,7 +107,7 @@ routes.get("/items", [], (_req, res) => {
 
 The route is closed to Users with a Temporary Password, unless it is registered with the option `{ allowTemporaryPassword: true }`.
 
-A missing list stops the application at startup. Permissions are not compared yet, so a route with a non-empty list always returns `403 FORBIDDEN`.
+The User must hold all Permissions in the list, otherwise the response is `403 FORBIDDEN`. A missing list stops the application at startup.
 
 ## Scripts
 
