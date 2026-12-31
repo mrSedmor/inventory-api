@@ -1,6 +1,6 @@
 # 08: Deactivate and activate Users
 
-Status: in-review
+Status: done
 Blocked by: 07
 Spec: `.scratch/authentication/spec.md`
 ADR: `docs/adr/0001-users-manage-only-users-they-cover.md`
