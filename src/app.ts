@@ -2,8 +2,12 @@ import express from "express";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
 import { errorHandler, notFoundHandler } from "./errors.ts";
-import { createAuthRouter } from "./features/auth/auth.router.ts";
+import {
+	createAuthRouter,
+	createLogoutRouter,
+} from "./features/auth/auth.router.ts";
 import { authenticate } from "./features/auth/authenticate.ts";
+import { deleteExpiredSessions } from "./features/auth/sessions.ts";
 import { healthRouter } from "./features/health/health.router.ts";
 import { meRouter } from "./features/users/me.router.ts";
 import { createRequestLogger } from "./logger.ts";
@@ -13,7 +17,10 @@ export interface AppDependencies {
 	logger: Logger;
 }
 
+/** Builds the application. Also deletes expired Sessions, because this runs at each startup. */
 export function createApp({ db, logger }: AppDependencies) {
+	deleteExpiredSessions(db);
+
 	const app = express();
 
 	app.use(createRequestLogger(logger));
@@ -25,6 +32,7 @@ export function createApp({ db, logger }: AppDependencies) {
 	// Register new routes with `createProtectedRouter`, so that they state their Permissions.
 	app.use(authenticate(db));
 
+	app.use(createLogoutRouter(db));
 	app.use(meRouter);
 
 	app.use(notFoundHandler);

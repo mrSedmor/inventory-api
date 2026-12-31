@@ -1,6 +1,6 @@
 # 03: End Sessions by logout and expiry
 
-Status: ready-for-agent
+Status: in-review
 Blocked by: 02
 Spec: `.scratch/authentication/spec.md`
 

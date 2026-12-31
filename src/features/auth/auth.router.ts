@@ -3,8 +3,13 @@ import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
 import { checkCredentials, type User } from "../users/users.ts";
-import { setSessionCookie } from "./session-cookie.ts";
-import { createSession } from "./sessions.ts";
+import { createProtectedRouter } from "./protected-router.ts";
+import {
+	clearSessionCookie,
+	readSessionToken,
+	setSessionCookie,
+} from "./session-cookie.ts";
+import { createSession, deleteSession } from "./sessions.ts";
 
 const loginSchema = z.object({
 	username: z.string(),
@@ -42,7 +47,7 @@ export function createAuthRouter(db: Database) {
 		}
 
 		const { user } = check;
-		setSessionCookie(res, createSession(db, user.id));
+		setSessionCookie(res, createSession(db, user.id, readSessionToken(req)));
 		req.log.info(
 			{ actor: describeUser(user), action: "auth.login", outcome: "success" },
 			"Login succeeded",
@@ -51,6 +56,23 @@ export function createAuthRouter(db: Database) {
 	});
 
 	return router;
+}
+
+export function createLogoutRouter(db: Database) {
+	const routes = createProtectedRouter();
+
+	routes.post("/auth/logout", [], (req, res) => {
+		const { user, sessionToken } = res.locals;
+		deleteSession(db, sessionToken);
+		clearSessionCookie(res);
+		req.log.info(
+			{ actor: describeUser(user), action: "auth.logout", outcome: "success" },
+			"Logout succeeded",
+		);
+		res.status(204).end();
+	});
+
+	return routes.router;
 }
 
 /** The part of a User that goes to the log. */

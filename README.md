@@ -47,6 +47,8 @@ curl http://127.0.0.1:3000/me -H "Cookie: __Host-session=<token>"
 
 `GET /me` returns the User's own data. A User can have several Sessions at the same time.
 
+A Session ends 24 hours after login or after 30 minutes without requests. Activity is recorded at most once in 5 minutes, so an idle Session can end up to 5 minutes earlier. `POST /auth/logout` ends the current Session and returns `204`. A login that sends a valid Session cookie replaces that Session.
+
 Only `GET /health` and `POST /auth/login` work without a Session. Every other path returns `401 UNAUTHENTICATED`.
 
 The cookie is always `Secure`, so the browser client needs HTTPS. Over local HTTP it may not work in Safari.
