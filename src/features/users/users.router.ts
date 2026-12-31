@@ -10,7 +10,9 @@ import {
 	describeUser,
 	LastAdministratorError,
 	listUsers,
+	OwnPasswordResetError,
 	PermissionNotHeldError,
+	resetPassword,
 	setActive,
 	type User,
 	UserNotCoveredError,
@@ -113,6 +115,33 @@ export function createUsersRouter(db: Database) {
 		});
 	}
 
+	routes.post(
+		"/users/:id/reset-password",
+		["users:reset-password"],
+		async (req, res) => {
+			const actor = res.locals.user;
+			let reset: Awaited<ReturnType<typeof resetPassword>>;
+			try {
+				reset = await resetPassword(db, parseUserId(req.params.id), {
+					actorId: actor.id,
+				});
+			} catch (error) {
+				throw toApiError(error);
+			}
+
+			const { user, temporaryPassword } = reset;
+			req.log.info(
+				{
+					actor: describeUser(actor),
+					action: "user.reset-password",
+					target: describeUser(user),
+				},
+				"Password reset",
+			);
+			res.json({ temporaryPassword });
+		},
+	);
+
 	return routes.router;
 }
 
@@ -130,6 +159,7 @@ function toApiError(error: unknown): unknown {
 		return new ApiError(401, "UNAUTHENTICATED", error.message);
 	}
 	if (
+		error instanceof OwnPasswordResetError ||
 		error instanceof PermissionNotHeldError ||
 		error instanceof UserNotCoveredError
 	) {

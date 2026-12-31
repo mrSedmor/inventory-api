@@ -222,3 +222,67 @@ test("creating a User is logged with actor, action and target, without the passw
 	expect(line).not.toContain(readTemporaryPassword(output));
 	expect(line).not.toContain("scrypt");
 });
+
+test("reset-password replaces the password of the only Administrator, in any letter case", async () => {
+	const { db, logger, logLines, run } = createTestCli();
+	const app = createApp({ db, logger });
+	const created = await run("create-user", "anna", "Anna Smith", "*");
+	const oldPassword = readTemporaryPassword(created.output);
+	const oldLogin = await request(app)
+		.post("/auth/login")
+		.send({ username: "anna", password: oldPassword });
+	const oldCookie = oldLogin.get("Set-Cookie")?.[0]?.split(";")[0] ?? "";
+	logLines.length = 0;
+
+	const { exitCode, output } = await run("reset-password", "ANNA");
+
+	expect(exitCode).toBe(0);
+	const password = readTemporaryPassword(output);
+	expect(output.split(password)).toHaveLength(2);
+	expect(logLines).toHaveLength(1);
+	const [line = ""] = logLines;
+	expect(JSON.parse(line)).toMatchObject({
+		level: 30,
+		actor: "cli",
+		action: "user.reset-password",
+		target: { id: 1, username: "anna" },
+	});
+	expect(line).not.toContain(password);
+	expect(line).not.toContain("scrypt");
+	const oldSession = await request(app).get("/me").set("Cookie", oldCookie);
+	expect(oldSession.status).toBe(401);
+	const oldAttempt = await request(app)
+		.post("/auth/login")
+		.send({ username: "anna", password: oldPassword });
+	expect(oldAttempt.status).toBe(401);
+	const login = await request(app)
+		.post("/auth/login")
+		.send({ username: "anna", password });
+	expect(login.status).toBe(200);
+	expect(login.body).toMatchObject({
+		permissions: ["*"],
+		mustChangePassword: true,
+	});
+});
+
+test.each([
+	["an unknown User", ["reset-password", "boris"], 'User "boris" not found'],
+	["a missing username", ["reset-password"], "Usage"],
+	["an extra argument", ["reset-password", "anna", "my-password"], "Usage"],
+])(
+	"reset-password rejects %s with a message and changes nothing",
+	async (_case, args, message) => {
+		const { db, logLines, run } = createTestCli();
+		await run("create-user", "anna", "Anna Smith", "*");
+		const before = db.select().from(users).all();
+		logLines.length = 0;
+
+		const { exitCode, output } = await run(...args);
+
+		expect(exitCode).not.toBe(0);
+		expect(output).toContain(message);
+		expect(output).not.toContain("Temporary Password:");
+		expect(db.select().from(users).all()).toEqual(before);
+		expect(logLines).toEqual([]);
+	},
+);

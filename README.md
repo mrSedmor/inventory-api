@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing, creating, deactivating and activating Users and changing their Permissions, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing, creating, deactivating and activating Users, changing their Permissions and resetting their passwords, but no business features.
 
 ## Requirements
 
@@ -28,6 +28,18 @@ npm run cli create-user anna "Anna Smith" "*"
 The command prints a Temporary Password. It is shown only once and expires after 24 hours.
 
 The arguments are the username, the name and zero or more Permissions. Keep the quotes around `*`, otherwise the shell can replace it with file names. The command uses the same settings as the server and creates the database if it does not exist. It writes its log to stderr.
+
+## Resetting a password from the CLI
+
+If the only Administrator forgets their password, nobody can reset it through the API. Reset it on the server:
+
+```sh
+npm run cli reset-password anna
+```
+
+The username works in any letter case. The command prints a new Temporary Password, ends all Sessions of the User and works for any User. It can run while the server is running. It does not activate a Deactivated User.
+
+A reset does not lift a block after [failed logins](#failed-logins). To log in at once from the blocked IP address, restart the server.
 
 ## Logging in
 
@@ -86,6 +98,7 @@ The new password must have 12 to 128 characters and differ from the current one.
 | `PUT /users/:id/permissions` | `users:update-permissions` | `200` and the changed User |
 | `POST /users/:id/deactivate` | `users:set-active` | `200` and the User |
 | `POST /users/:id/activate` | `users:set-active` | `200` and the User |
+| `POST /users/:id/reset-password` | `users:reset-password` | `200` and a Temporary Password |
 
 ```sh
 curl -i http://127.0.0.1:3000/users \
@@ -110,6 +123,8 @@ curl -i -X PUT http://127.0.0.1:3000/users/2/permissions \
 The actor's Permissions must cover both the User's current set and the new one, otherwise the response is `403 FORBIDDEN`. This also applies to one's own Permissions, so Users can only reduce them. The last active Administrator cannot lose `*`: the response is `409 LAST_ADMINISTRATOR`.
 
 Deactivation ends all Sessions of the User at once and blocks their login. Activation lets them log in again with their existing password, but does not bring back old Sessions. Repeating either action changes nothing. The actor's Permissions must cover the User's Permissions, otherwise the response is `403 FORBIDDEN`. The last active Administrator cannot be deactivated: the response is `409 LAST_ADMINISTRATOR`.
+
+A password reset ends all Sessions of the User, and the old password stops working. The response has the field `temporaryPassword`, which is shown only once. The actor's Permissions must cover the User's Permissions, otherwise the response is `403 FORBIDDEN`. So is a reset of one's own password: use `PUT /me/password` instead. A reset does not activate a Deactivated User.
 
 ## Adding an endpoint
 

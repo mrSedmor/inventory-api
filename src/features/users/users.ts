@@ -86,6 +86,12 @@ export class UserNotCoveredError extends Error {
 	}
 }
 
+export class OwnPasswordResetError extends Error {
+	constructor() {
+		super("You cannot reset your own password. Change it instead");
+	}
+}
+
 /** The User who sent the request was deactivated after it was authenticated. */
 export class ActorDeactivatedError extends Error {
 	constructor() {
@@ -226,6 +232,52 @@ export function setActive(
 	});
 }
 
+/**
+ * Gives the User with `userId` a new Temporary Password, which cannot be read again, and ends
+ * all their Sessions. A Deactivated User stays deactivated.
+ * Throws `UserNotFoundError` if there is no such User, `OwnPasswordResetError` if `actorId` is
+ * the same User, `UserNotCoveredError` if the User with `actorId` does not cover them, and
+ * `ActorDeactivatedError` if the actor is deactivated. Without `actorId`, as in the CLI, the
+ * password of any User can be reset.
+ */
+export async function resetPassword(
+	db: Database,
+	userId: number,
+	{ actorId }: { actorId?: number } = {},
+) {
+	if (actorId === userId) {
+		throw new OwnPasswordResetError();
+	}
+	const temporaryPassword = generateTemporaryPassword();
+	const passwordHash = await hashPassword(temporaryPassword);
+	const temporaryPasswordExpiresAt = new Date(
+		Date.now() + TEMPORARY_PASSWORD_LIFETIME_MS,
+	);
+
+	const user = db.transaction((tx) => {
+		const found = findUserById(tx, userId);
+		if (!found) {
+			throw new UserNotFoundError();
+		}
+		// Read here, because the actor's Permissions can have changed during the hashing.
+		if (
+			actorId !== undefined &&
+			!coversPermissions(readActorPermissions(tx, actorId), found.permissions)
+		) {
+			throw new UserNotCoveredError();
+		}
+
+		tx.update(users)
+			.set({ passwordHash, temporaryPasswordExpiresAt })
+			.where(eq(users.id, userId))
+			.run();
+		deleteAllSessions(tx, userId);
+		return { ...found, mustChangePassword: true };
+	});
+
+	return { user, temporaryPassword };
+}
+
 /** Checks that the User is an active Administrator and that there is no other one. */
 function isLastAdministrator(
 	db: Pick<Database, "select">,
@@ -280,6 +332,19 @@ export function findUserById(
 	}
 
 	return toUser(row, readPermissions(db, id));
+}
+
+/** Finds a User by username, in any letter case. */
+export function findUserByUsername(
+	db: Pick<Database, "select">,
+	username: string,
+): User | undefined {
+	const row = db
+		.select(userColumns)
+		.from(users)
+		.where(eq(users.username, username.toLowerCase()))
+		.get();
+	return row && toUser(row, readPermissions(db, row.id));
 }
 
 function readPermissions(

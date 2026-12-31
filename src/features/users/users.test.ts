@@ -1,5 +1,5 @@
 import { scrypt } from "node:crypto";
-import { ne } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../../app.ts";
@@ -77,6 +77,12 @@ async function createTestApp(permissions: string[]) {
 			.set("Cookie", sessionCookie);
 	}
 
+	function resetPassword(id: number | string, sessionCookie = cookie) {
+		return request(app)
+			.post(`/users/${id}/reset-password`)
+			.set("Cookie", sessionCookie);
+	}
+
 	return {
 		app,
 		db,
@@ -85,6 +91,7 @@ async function createTestApp(permissions: string[]) {
 		logLines,
 		postUser,
 		putPermissions,
+		resetPassword,
 		setActive,
 		startSession,
 	};
@@ -821,3 +828,187 @@ test("a User who is deactivated during a password change keeps the existing pass
 	db.update(users).set({ active: true }).run();
 	expect((await logIn("anna", PASSWORD)).status).toBe(200);
 });
+
+test("a reset returns a Temporary Password, ends all Sessions and disables the old password", async () => {
+	const { db, listUsers, logIn, resetPassword, startSession } =
+		await createTestApp(["*"]);
+	const { temporaryPassword: firstPassword } = await createUser(db, {
+		...boris,
+		permissions: ["users:read"],
+	});
+	const firstCookie = await startSession("boris", firstPassword);
+	const secondLogin = await logIn("boris", PASSWORD);
+	const secondCookie = secondLogin.get("Set-Cookie")?.[0]?.split(";")[0] ?? "";
+	expect((await listUsers(secondCookie)).status).toBe(200);
+
+	const response = await resetPassword(2);
+
+	expect(response.status).toBe(200);
+	expect(response.body).toEqual({ temporaryPassword: expect.any(String) });
+	for (const cookie of [firstCookie, secondCookie]) {
+		expect((await listUsers(cookie)).status).toBe(401);
+	}
+	expect((await listUsers()).status).toBe(200);
+	expect((await logIn("boris", PASSWORD)).status).toBe(401);
+	const { temporaryPassword } = response.body;
+	const login = await logIn("boris", temporaryPassword);
+	expect(login.status).toBe(200);
+	expect(login.body.mustChangePassword).toBe(true);
+	const cookie = login.get("Set-Cookie")?.[0]?.split(";")[0] ?? "";
+	const denied = await listUsers(cookie);
+	expect(denied.status).toBe(403);
+	expect(denied.body.error.code).toBe("PASSWORD_CHANGE_REQUIRED");
+	const newCookie = await startSession("boris", temporaryPassword);
+	expect((await listUsers(newCookie)).status).toBe(200);
+});
+
+test("a User without users:reset-password cannot reset a password", async () => {
+	const { db, logIn, resetPassword } = await createTestApp(["users:read"]);
+	const { temporaryPassword } = await createUser(db, boris);
+
+	const response = await resetPassword(2);
+
+	expect(response.status).toBe(403);
+	expect(response.body).toEqual(forbidden);
+	expect((await logIn("boris", temporaryPassword)).status).toBe(200);
+});
+
+test("a User can reset the passwords only of Users they Cover", async () => {
+	const { db, logIn, resetPassword } = await createTestApp([
+		"users:reset-password",
+	]);
+	const { temporaryPassword } = await createUser(db, {
+		...boris,
+		permissions: ["users:read"],
+	});
+	await createUser(db, {
+		username: "clara",
+		name: "Clara Jones",
+		permissions: ["users:reset-password"],
+	});
+
+	const denied = await resetPassword(2);
+
+	expect(denied.status).toBe(403);
+	expect(denied.body).toEqual({
+		error: {
+			code: "FORBIDDEN",
+			message: "This User has Permissions that you do not hold",
+		},
+	});
+	expect((await logIn("boris", temporaryPassword)).status).toBe(200);
+	expect((await resetPassword(3)).status).toBe(200);
+});
+
+test("Administrators can reset each other's passwords, but not their own", async () => {
+	const { db, listUsers, logIn, resetPassword, startSession } =
+		await createTestApp(["*"]);
+	await createUser(db, { ...boris, permissions: ["*"] });
+
+	const own = await resetPassword(1);
+	expect(own.status).toBe(403);
+	expect(own.body.error.code).toBe("FORBIDDEN");
+	expect((await listUsers()).status).toBe(200);
+	expect((await logIn("anna", PASSWORD)).status).toBe(200);
+
+	const { temporaryPassword } = (await resetPassword(2)).body;
+	const borisCookie = await startSession("boris", temporaryPassword);
+	expect((await resetPassword(1, borisCookie)).status).toBe(200);
+});
+
+test("an unknown User cannot be found to reset a password", async () => {
+	const { resetPassword } = await createTestApp(["*"]);
+
+	for (const id of ["999", "0", "anna"]) {
+		const response = await resetPassword(id);
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({
+			error: { code: "NOT_FOUND", message: "User not found" },
+		});
+	}
+});
+
+test("a Temporary Password from a reset works for 24 hours", async () => {
+	const { db, logIn, resetPassword } = await createTestApp(["*"]);
+	await createUser(db, boris);
+	vi.useFakeTimers({ toFake: ["Date"], now: new Date("2100-03-01T10:00:00Z") });
+	onTestFinished(() => {
+		vi.useRealTimers();
+	});
+	const login = await logIn("anna", PASSWORD);
+	const cookie = login.get("Set-Cookie")?.[0]?.split(";")[0] ?? "";
+	const { temporaryPassword } = (await resetPassword(2, cookie)).body;
+
+	vi.setSystemTime(new Date("2100-03-02T09:59:59Z"));
+	expect((await logIn("boris", temporaryPassword)).status).toBe(200);
+	vi.setSystemTime(new Date("2100-03-02T10:00:00Z"));
+	expect((await logIn("boris", temporaryPassword)).status).toBe(401);
+});
+
+test("a reset does not activate a Deactivated User", async () => {
+	const { db, listUsers, logIn, resetPassword, setActive } =
+		await createTestApp(["*"]);
+	await createUser(db, boris);
+	await setActive(2, "deactivate");
+
+	const response = await resetPassword(2);
+
+	expect(response.status).toBe(200);
+	const { temporaryPassword } = response.body;
+	expect((await listUsers()).body[1].active).toBe(false);
+	expect((await logIn("boris", temporaryPassword)).status).toBe(401);
+	await setActive(2, "activate");
+	expect((await logIn("boris", temporaryPassword)).status).toBe(200);
+});
+
+test("a reset is logged with actor, action and target, without the password", async () => {
+	const { db, logLines, resetPassword } = await createTestApp(["*"]);
+	await createUser(db, boris);
+	logLines.length = 0;
+
+	const { temporaryPassword } = (await resetPassword(2)).body;
+
+	const entries = logLines
+		.map((line) => JSON.parse(line))
+		.filter((entry) => entry.action !== undefined);
+	expect(entries).toHaveLength(1);
+	expect(entries[0]).toMatchObject({
+		level: 30,
+		actor: { id: 1, username: "anna" },
+		action: "user.reset-password",
+	});
+	expect(entries[0].target).toEqual({ id: 2, username: "boris" });
+	expect(logLines.join("")).not.toContain(temporaryPassword);
+	expect(logLines.join("")).not.toContain("scrypt");
+});
+
+// Changed in the database, because the mock of `scrypt` cannot wait for a request.
+test.each([
+	["is deactivated", { active: false }, 401, "UNAUTHENTICATED"],
+	["loses Permissions", undefined, 403, "FORBIDDEN"],
+])(
+	"an actor who %s while the request runs cannot reset a password",
+	async (_case, change, status, code) => {
+		const { db, logIn, resetPassword } = await createTestApp(["*"]);
+		const { temporaryPassword } = await createUser(db, {
+			...boris,
+			permissions: ["users:read"],
+		});
+		const { scrypt: originalScrypt } =
+			await vi.importActual<typeof import("node:crypto")>("node:crypto");
+		vi.mocked(scrypt).mockImplementationOnce((...args) => {
+			if (change) {
+				db.update(users).set(change).where(eq(users.username, "anna")).run();
+			} else {
+				db.delete(userPermissions).where(eq(userPermissions.userId, 1)).run();
+			}
+			originalScrypt(...args);
+		});
+
+		const response = await resetPassword(2);
+
+		expect(response.status).toBe(status);
+		expect(response.body.error.code).toBe(code);
+		expect((await logIn("boris", temporaryPassword)).status).toBe(200);
+	},
+);
