@@ -1,6 +1,6 @@
 # 05: Limit failed logins
 
-Status: in-review
+Status: done
 Blocked by: 02
 Spec: `.scratch/authentication/spec.md`
 
