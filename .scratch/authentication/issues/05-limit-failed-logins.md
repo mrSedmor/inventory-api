@@ -1,6 +1,6 @@
 # 05: Limit failed logins
 
-Status: ready-for-agent
+Status: in-review
 Blocked by: 02
 Spec: `.scratch/authentication/spec.md`
 

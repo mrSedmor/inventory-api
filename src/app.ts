@@ -15,13 +15,17 @@ import { createRequestLogger } from "./logger.ts";
 export interface AppDependencies {
 	db: Database;
 	logger: Logger;
+	/** The number of trusted proxies in front of the application. By default 0. */
+	trustProxy?: number;
 }
 
 /** Builds the application. Also deletes expired Sessions, because this runs at each startup. */
-export function createApp({ db, logger }: AppDependencies) {
+export function createApp({ db, logger, trustProxy = 0 }: AppDependencies) {
 	deleteExpiredSessions(db);
 
 	const app = express();
+	// Decides whether `req.ip` can come from the `X-Forwarded-For` header.
+	app.set("trust proxy", trustProxy);
 
 	app.use(createRequestLogger(logger));
 

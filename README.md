@@ -53,6 +53,17 @@ Only `GET /health` and `POST /auth/login` work without a Session. Every other pa
 
 The cookie is always `Secure`, so the browser client needs HTTPS. Over local HTTP it may not work in Safari.
 
+### Failed logins
+
+After 5 failed logins with the same username from the same IP address, further ones return `429 TOO_MANY_LOGIN_ATTEMPTS` for 15 minutes, even with the correct password. A count is dropped 15 minutes after its last failed login. A successful login clears it at once. So does a restart, because the count is only in memory.
+
+Behind a proxy, set `TRUST_PROXY` to the number of proxies between the clients and the API, usually `1`. The API then takes the client's address from the `X-Forwarded-For` header. The value must be exact:
+
+- Too low: all clients seem to have the address of a proxy, so one client can block a username for everyone.
+- Too high: clients can choose their own address and avoid the limit.
+
+The default is `0`: the header is ignored.
+
 ## Changing the password
 
 A Temporary Password works for login for 24 hours. Until it is replaced, the User can only change the password, read `GET /me` and log out. Other endpoints return `403 PASSWORD_CHANGE_REQUIRED`.

@@ -10,7 +10,7 @@ import { createUser } from "../users/users.ts";
 // Keeps the real functions, but lets a test count the calls of `scrypt`.
 vi.mock("node:crypto", { spy: true });
 
-async function createTestApp() {
+async function createTestApp({ trustProxy }: { trustProxy?: number } = {}) {
 	const db = openDatabase(":memory:");
 	onTestFinished(() => {
 		db.$client.close();
@@ -19,7 +19,7 @@ async function createTestApp() {
 	const logger = createLogger("trace", {
 		write: (line) => logLines.push(line),
 	});
-	const app = createApp({ db, logger });
+	const app = createApp({ db, logger, trustProxy });
 	const { temporaryPassword: password } = await createUser(db, {
 		username: "anna",
 		name: "Anna Smith",
@@ -516,3 +516,122 @@ test("a login with the old password fails if the password changes while it is ch
 	expect(change.status).toBe(204);
 	expect((await login).status).toBe(401);
 });
+
+const tooManyAttempts = {
+	error: {
+		code: "TOO_MANY_LOGIN_ATTEMPTS",
+		message: "Too many failed logins. Try again later",
+	},
+};
+
+test.each(["anna", "boris"])(
+	"5 failed logins as %s block further ones for 15 minutes",
+	async (username) => {
+		const setTime = fakeDate();
+		const { logIn, password } = await createTestApp();
+
+		for (let attempt = 1; attempt <= 5; attempt++) {
+			setTime(attempt * MINUTE);
+			// The letter case does not matter.
+			const name = attempt % 2 ? username : username.toUpperCase();
+			expect((await logIn(name, "wrong password")).status).toBe(401);
+		}
+
+		// A blocked login does not extend the block.
+		for (const time of [5 * MINUTE, 20 * MINUTE - 1]) {
+			setTime(time);
+			const blocked = await logIn(username, password);
+			expect(blocked.status).toBe(429);
+			expect(blocked.body).toEqual(tooManyAttempts);
+			expect(blocked.get("Set-Cookie")).toBeUndefined();
+		}
+		setTime(20 * MINUTE);
+		const after = await logIn(username, password);
+		expect(after.status).toBe(username === "anna" ? 200 : 401);
+	},
+);
+
+test("a successful login clears the count of failed logins", async () => {
+	const { logIn } = await createTestApp();
+
+	for (let round = 1; round <= 2; round++) {
+		for (let attempt = 1; attempt <= 4; attempt++) {
+			expect((await logIn("anna", "wrong password")).status).toBe(401);
+		}
+		expect((await logIn()).status).toBe(200);
+	}
+});
+
+test("logins sent at the same time do not get around the limit", async () => {
+	const { logIn } = await createTestApp();
+
+	const responses = await Promise.all(
+		Array.from({ length: 8 }, () => logIn("anna", "wrong password")),
+	);
+
+	const statuses = responses.map(({ status }) => status).sort();
+	expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429, 429]);
+});
+
+test("a blocked login is logged without the username", async () => {
+	const { logIn, logLines } = await createTestApp();
+	for (let attempt = 1; attempt <= 5; attempt++) {
+		await logIn("typed-password", "wrong-password");
+	}
+	logLines.length = 0;
+
+	await logIn("typed-password", "wrong-password");
+
+	const entries = logLines
+		.map((line) => JSON.parse(line))
+		.filter(({ action }) => action !== undefined);
+	expect(entries).toMatchObject([
+		{
+			level: 40,
+			action: "auth.login",
+			outcome: "failure",
+			reason: "too many attempts",
+		},
+	]);
+	expect(logLines.join()).not.toContain("typed-password");
+	expect(logLines.join()).not.toContain("wrong-password");
+});
+
+test("the limit does not affect other usernames and other IP addresses", async () => {
+	const { logIn } = await createTestApp({ trustProxy: 1 });
+	for (let attempt = 1; attempt <= 5; attempt++) {
+		await logIn("boris", "wrong password").set("X-Forwarded-For", "192.0.2.1");
+		await logIn("anna", "wrong password").set("X-Forwarded-For", "192.0.2.2");
+	}
+
+	const otherUsername = await logIn().set("X-Forwarded-For", "192.0.2.1");
+	const blocked = await logIn().set("X-Forwarded-For", "192.0.2.2");
+	const otherAddress = await logIn().set("X-Forwarded-For", "192.0.2.3");
+
+	expect(otherUsername.status).toBe(200);
+	expect(blocked.status).toBe(429);
+	expect(otherAddress.status).toBe(200);
+});
+
+test.each([
+	["without a trusted proxy", undefined, ""],
+	// The proxy adds the real address after the ones that the client sent.
+	["behind one trusted proxy", 1, ", 192.0.2.1"],
+])(
+	"a client cannot avoid the limit with a forwarding header %s",
+	async (_case, trustProxy, addedByProxy) => {
+		const { logIn } = await createTestApp({ trustProxy });
+		function logInFrom(address: string, password?: string) {
+			return logIn("anna", password)
+				.set("X-Forwarded-For", address + addedByProxy)
+				.set("Forwarded", `for=${address}`);
+		}
+		for (let attempt = 1; attempt <= 5; attempt++) {
+			await logInFrom(`198.51.100.${attempt}`, "wrong password");
+		}
+
+		const response = await logInFrom("198.51.100.6");
+
+		expect(response.status).toBe(429);
+	},
+);

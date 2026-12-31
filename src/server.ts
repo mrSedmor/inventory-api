@@ -22,7 +22,7 @@ try {
 	process.exit(1);
 }
 
-const app = createApp({ db, logger });
+const app = createApp({ db, logger, trustProxy: config.TRUST_PROXY });
 
 const server = app.listen(config.PORT, config.HOST, (error) => {
 	if (error) {

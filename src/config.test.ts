@@ -7,6 +7,7 @@ test("uses the defaults when no variable is set", () => {
 		HOST: "127.0.0.1",
 		DATABASE_PATH: "./data/inventory.db",
 		LOG_LEVEL: "info",
+		TRUST_PROXY: 0,
 	});
 });
 
@@ -16,9 +17,10 @@ test("reads values from the environment", () => {
 		HOST: "0.0.0.0",
 		DATABASE_PATH: "./other.db",
 		LOG_LEVEL: "debug",
+		TRUST_PROXY: "2",
 	};
 
-	expect(loadConfig(env)).toEqual({ ...env, PORT: 8080 });
+	expect(loadConfig(env)).toEqual({ ...env, PORT: 8080, TRUST_PROXY: 2 });
 });
 
 test.each([
@@ -28,6 +30,10 @@ test.each([
 	["HOST", ""],
 	["DATABASE_PATH", ""],
 	["LOG_LEVEL", "loud"],
+	["TRUST_PROXY", ""],
+	["TRUST_PROXY", "-1"],
+	["TRUST_PROXY", "1.5"],
+	["TRUST_PROXY", "true"],
 ])("rejects %s=%j and names the variable", (name, value) => {
 	expect(() => loadConfig({ [name]: value })).toThrow(name);
 });

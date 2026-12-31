@@ -7,6 +7,12 @@ const configSchema = z.object({
 	LOG_LEVEL: z
 		.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
 		.default("info"),
+	// Not `z.coerce`, which reads an empty value as 0.
+	TRUST_PROXY: z
+		.string()
+		.regex(/^\d+$/, "Must be the number of trusted proxies, 0 or more")
+		.transform(Number)
+		.default(0),
 });
 
 export type Config = z.infer<typeof configSchema>;
