@@ -1,0 +1,33 @@
+import { expect, test } from "vitest";
+import { loadConfig } from "./config.ts";
+
+test("uses the defaults when no variable is set", () => {
+	expect(loadConfig({})).toEqual({
+		PORT: 3000,
+		HOST: "127.0.0.1",
+		DATABASE_PATH: "./data/inventory.db",
+		LOG_LEVEL: "info",
+	});
+});
+
+test("reads values from the environment", () => {
+	const env = {
+		PORT: "8080",
+		HOST: "0.0.0.0",
+		DATABASE_PATH: "./other.db",
+		LOG_LEVEL: "debug",
+	};
+
+	expect(loadConfig(env)).toEqual({ ...env, PORT: 8080 });
+});
+
+test.each([
+	["PORT", "abc"],
+	["PORT", ""],
+	["PORT", "70000"],
+	["HOST", ""],
+	["DATABASE_PATH", ""],
+	["LOG_LEVEL", "loud"],
+])("rejects %s=%j and names the variable", (name, value) => {
+	expect(() => loadConfig({ [name]: value })).toThrow(name);
+});
