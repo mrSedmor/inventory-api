@@ -1,6 +1,6 @@
 # 07: Change a User's Permissions
 
-Status: ready-for-agent
+Status: done
 Blocked by: 06
 Spec: `.scratch/authentication/spec.md`
 ADR: `docs/adr/0001-users-manage-only-users-they-cover.md`
