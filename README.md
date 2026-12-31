@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing and creating Users and changing their Permissions, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing, creating, deactivating and activating Users and changing their Permissions, but no business features.
 
 ## Requirements
 
@@ -84,6 +84,8 @@ The new password must have 12 to 128 characters and differ from the current one.
 | `GET /users` | `users:read` | `200` and a list of all Users |
 | `POST /users` | `users:create` | `201`, the new User and a Temporary Password |
 | `PUT /users/:id/permissions` | `users:update-permissions` | `200` and the changed User |
+| `POST /users/:id/deactivate` | `users:set-active` | `200` and the User |
+| `POST /users/:id/activate` | `users:set-active` | `200` and the User |
 
 ```sh
 curl -i http://127.0.0.1:3000/users \
@@ -106,6 +108,8 @@ curl -i -X PUT http://127.0.0.1:3000/users/2/permissions \
 ```
 
 The actor's Permissions must cover both the User's current set and the new one, otherwise the response is `403 FORBIDDEN`. This also applies to one's own Permissions, so Users can only reduce them. The last active Administrator cannot lose `*`: the response is `409 LAST_ADMINISTRATOR`.
+
+Deactivation ends all Sessions of the User at once and blocks their login. Activation lets them log in again with their existing password, but does not bring back old Sessions. Repeating either action changes nothing. The actor's Permissions must cover the User's Permissions, otherwise the response is `403 FORBIDDEN`. The last active Administrator cannot be deactivated: the response is `409 LAST_ADMINISTRATOR`.
 
 ## Adding an endpoint
 

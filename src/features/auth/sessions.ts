@@ -89,6 +89,14 @@ export function deleteOtherSessions(
 		.run();
 }
 
+/** Ends all Sessions of the User. */
+export function deleteAllSessions(
+	db: Pick<Database, "delete">,
+	userId: number,
+) {
+	db.delete(sessions).where(eq(sessions.userId, userId)).run();
+}
+
 export function deleteExpiredSessions(db: Database) {
 	db.delete(sessions).where(isExpired(new Date())).run();
 }

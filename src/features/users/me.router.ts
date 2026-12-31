@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
 import { createProtectedRouter } from "../auth/protected-router.ts";
-import { changePassword, changePasswordSchema, describeUser } from "./users.ts";
+import {
+	ActorDeactivatedError,
+	changePassword,
+	changePasswordSchema,
+	describeUser,
+} from "./users.ts";
 
 export function createMeRouter(db: Database) {
 	const routes = createProtectedRouter();
@@ -32,7 +37,17 @@ export function createMeRouter(db: Database) {
 			}
 
 			const { user, sessionToken } = res.locals;
-			if (!(await changePassword(db, user.id, sessionToken, input.data))) {
+			const changed = await changePassword(
+				db,
+				user.id,
+				sessionToken,
+				input.data,
+			).catch((error) => {
+				throw error instanceof ActorDeactivatedError
+					? new ApiError(401, "UNAUTHENTICATED", error.message)
+					: error;
+			});
+			if (!changed) {
 				throw new ApiError(
 					400,
 					"INVALID_CURRENT_PASSWORD",

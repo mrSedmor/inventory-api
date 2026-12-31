@@ -2,7 +2,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { userPermissions, users } from "../../db/schema.ts";
-import { deleteOtherSessions } from "../auth/sessions.ts";
+import { deleteAllSessions, deleteOtherSessions } from "../auth/sessions.ts";
 import {
 	generateTemporaryPassword,
 	hashPassword,
@@ -86,9 +86,16 @@ export class UserNotCoveredError extends Error {
 	}
 }
 
-export class LastAdministratorError extends Error {
+/** The User who sent the request was deactivated after it was authenticated. */
+export class ActorDeactivatedError extends Error {
 	constructor() {
-		super("The last active Administrator must keep the Permission *");
+		super("Authentication required");
+	}
+}
+
+export class LastAdministratorError extends Error {
+	constructor(consequence: string) {
+		super(`The last active Administrator ${consequence}`);
 	}
 }
 
@@ -101,8 +108,8 @@ export class UserNotFoundError extends Error {
 /**
  * Stores a new User and returns their Temporary Password, which cannot be read again.
  * Throws `UsernameTakenError` if the username exists, and `PermissionNotHeldError` if the
- * User with `actorId` does not hold all the Permissions. Without `actorId`, as in the CLI,
- * any Permissions can be granted.
+ * User with `actorId` does not hold all the Permissions, and `ActorDeactivatedError` if they
+ * are deactivated. Without `actorId`, as in the CLI, any Permissions can be granted.
  */
 export async function createUser(
 	db: Database,
@@ -120,7 +127,7 @@ export async function createUser(
 		// Read here, because the actor's Permissions can have changed during the hashing.
 		if (
 			actorId !== undefined &&
-			!coversPermissions(readPermissions(tx, actorId), permissions)
+			!coversPermissions(readActorPermissions(tx, actorId), permissions)
 		) {
 			throw new PermissionNotHeldError();
 		}
@@ -153,7 +160,8 @@ export async function createUser(
  * Replaces all Permissions of the User with `userId` and returns the User.
  * Throws `UserNotFoundError` if there is no such User, `UserNotCoveredError` if the User with
  * `actorId` does not cover them, `PermissionNotHeldError` if the actor does not hold all the
- * new Permissions, and `LastAdministratorError` if no active Administrator would be left.
+ * new Permissions, `ActorDeactivatedError` if the actor is deactivated, and
+ * `LastAdministratorError` if no active Administrator would be left.
  */
 export function updatePermissions(
 	db: Database,
@@ -167,7 +175,7 @@ export function updatePermissions(
 			throw new UserNotFoundError();
 		}
 		// Read here, because the actor's Permissions can have changed since the request started.
-		const actorPermissions = readPermissions(tx, actorId);
+		const actorPermissions = readActorPermissions(tx, actorId);
 		if (!coversPermissions(actorPermissions, user.permissions)) {
 			throw new UserNotCoveredError();
 		}
@@ -175,12 +183,46 @@ export function updatePermissions(
 			throw new PermissionNotHeldError();
 		}
 		if (!permissions.includes("*") && isLastAdministrator(tx, user)) {
-			throw new LastAdministratorError();
+			throw new LastAdministratorError("must keep the Permission *");
 		}
 
 		tx.delete(userPermissions).where(eq(userPermissions.userId, userId)).run();
 		insertPermissions(tx, userId, permissions);
 		return { ...user, permissions: permissions.toSorted() };
+	});
+}
+
+/**
+ * Activates or deactivates the User with `userId` and returns the User.
+ * Deactivation ends all their Sessions. Throws `UserNotFoundError` if there is no such User,
+ * `UserNotCoveredError` if the User with `actorId` does not cover them,
+ * `ActorDeactivatedError` if the actor is deactivated, and `LastAdministratorError` if no active Administrator would be left.
+ */
+export function setActive(
+	db: Database,
+	userId: number,
+	active: boolean,
+	{ actorId }: { actorId: number },
+): User {
+	return db.transaction((tx) => {
+		const user = findUserById(tx, userId);
+		if (!user) {
+			throw new UserNotFoundError();
+		}
+		if (
+			!coversPermissions(readActorPermissions(tx, actorId), user.permissions)
+		) {
+			throw new UserNotCoveredError();
+		}
+		if (!active && isLastAdministrator(tx, user)) {
+			throw new LastAdministratorError("cannot be deactivated");
+		}
+
+		tx.update(users).set({ active }).where(eq(users.id, userId)).run();
+		if (!active) {
+			deleteAllSessions(tx, userId);
+		}
+		return { ...user, active };
 	});
 }
 
@@ -253,6 +295,21 @@ function readPermissions(
 		.map(({ permission }) => permission);
 }
 
+/**
+ * Reads the current Permissions of the User who does an action. Throws `ActorDeactivatedError`
+ * if they were deactivated after the request was authenticated.
+ */
+function readActorPermissions(
+	db: Pick<Database, "select">,
+	actorId: number,
+): string[] {
+	const actor = findUserById(db, actorId);
+	if (!actor?.active) {
+		throw new ActorDeactivatedError();
+	}
+	return actor.permissions;
+}
+
 /** Returns all Users in the order of their creation. */
 export function listUsers(db: Database): User[] {
 	const permissionsByUser = new Map<number, string[]>();
@@ -301,6 +358,7 @@ export type CredentialsCheck =
 			reason:
 				| "unknown username"
 				| "wrong password"
+				| "Deactivated User"
 				| "expired Temporary Password";
 			user?: User;
 	  };
@@ -340,6 +398,9 @@ export async function checkCredentials(
 	if (!matches || stored.passwordHash !== checked.passwordHash) {
 		return { valid: false, reason: "wrong password", user };
 	}
+	if (!user.active) {
+		return { valid: false, reason: "Deactivated User", user };
+	}
 	const { temporaryPasswordExpiresAt } = stored;
 	if (temporaryPasswordExpiresAt && temporaryPasswordExpiresAt <= new Date()) {
 		return { valid: false, reason: "expired Temporary Password", user };
@@ -350,6 +411,7 @@ export async function checkCredentials(
 /**
  * Replaces the User's password and ends all their Sessions except the one with `sessionToken`.
  * Returns `false` and changes nothing if the current password is wrong.
+ * Throws `ActorDeactivatedError` if the User is deactivated.
  */
 export async function changePassword(
 	db: Database,
@@ -371,6 +433,10 @@ export async function changePassword(
 	const passwordHash = await hashPassword(newPassword);
 
 	return db.transaction((tx) => {
+		// The User can have been deactivated during the hashing.
+		if (!findUserById(tx, userId)?.active) {
+			throw new ActorDeactivatedError();
+		}
 		// The password can have changed during the hashing. Then the checked one is not current.
 		const { changes } = tx
 			.update(users)

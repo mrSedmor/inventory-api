@@ -4,12 +4,14 @@ import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
 import { createProtectedRouter } from "../auth/protected-router.ts";
 import {
+	ActorDeactivatedError,
 	createUser,
 	createUserSchema,
 	describeUser,
 	LastAdministratorError,
 	listUsers,
 	PermissionNotHeldError,
+	setActive,
 	type User,
 	UserNotCoveredError,
 	UserNotFoundError,
@@ -86,6 +88,31 @@ export function createUsersRouter(db: Database) {
 		},
 	);
 
+	for (const action of ["activate", "deactivate"] as const) {
+		const active = action === "activate";
+		routes.post(`/users/:id/${action}`, ["users:set-active"], (req, res) => {
+			const actor = res.locals.user;
+			let user: User;
+			try {
+				user = setActive(db, parseUserId(req.params.id), active, {
+					actorId: actor.id,
+				});
+			} catch (error) {
+				throw toApiError(error);
+			}
+
+			req.log.info(
+				{
+					actor: describeUser(actor),
+					action: `user.${action}`,
+					target: describeUser(user),
+				},
+				active ? "User activated" : "User deactivated",
+			);
+			res.json(user);
+		});
+	}
+
 	return routes.router;
 }
 
@@ -99,6 +126,9 @@ function parseUserId(value: unknown): number {
 
 /** Turns the expected failures into responses. Returns any other error unchanged. */
 function toApiError(error: unknown): unknown {
+	if (error instanceof ActorDeactivatedError) {
+		return new ApiError(401, "UNAUTHENTICATED", error.message);
+	}
 	if (
 		error instanceof PermissionNotHeldError ||
 		error instanceof UserNotCoveredError

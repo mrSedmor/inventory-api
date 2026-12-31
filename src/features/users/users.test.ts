@@ -1,5 +1,5 @@
 import { scrypt } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { ne } from "drizzle-orm";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../../app.ts";
@@ -67,13 +67,25 @@ async function createTestApp(permissions: string[]) {
 			.send({ permissions });
 	}
 
+	function setActive(
+		id: number | string,
+		action: "deactivate" | "activate",
+		sessionCookie = cookie,
+	) {
+		return request(app)
+			.post(`/users/${id}/${action}`)
+			.set("Cookie", sessionCookie);
+	}
+
 	return {
+		app,
 		db,
 		listUsers,
 		logIn,
 		logLines,
 		postUser,
 		putPermissions,
+		setActive,
 		startSession,
 	};
 }
@@ -496,11 +508,10 @@ test("the last Administrator can change their other Permissions", async () => {
 	expect(response.body.permissions).toEqual(["*"]);
 });
 
-// No endpoint deactivates Users yet, so the flag is set in the database.
 test("a Deactivated User does not count as the last active Administrator", async () => {
-	const { db, putPermissions } = await createTestApp(["*"]);
+	const { db, putPermissions, setActive } = await createTestApp(["*"]);
 	await createUser(db, { ...boris, permissions: ["*"] });
-	db.update(users).set({ active: false }).where(eq(users.id, 2)).run();
+	expect((await setActive(2, "deactivate")).status).toBe(200);
 
 	const ownChange = await putPermissions(1, []);
 	expect(ownChange.status).toBe(409);
@@ -544,4 +555,269 @@ test("a Permission that the actor loses before the body is read is not granted",
 
 	expect(response.status).toBe(403);
 	expect(db.select().from(userPermissions).all()).toEqual([]);
+});
+
+test("deactivation returns the User and ends all their Sessions", async () => {
+	const { db, listUsers, logIn, setActive, startSession } = await createTestApp(
+		["*"],
+	);
+	const { temporaryPassword } = await createUser(db, {
+		...boris,
+		permissions: ["users:read"],
+	});
+	const firstCookie = await startSession("boris", temporaryPassword);
+	const secondLogin = await logIn("boris", PASSWORD);
+	const secondCookie = secondLogin.get("Set-Cookie")?.[0]?.split(";")[0] ?? "";
+	expect((await listUsers(secondCookie)).status).toBe(200);
+
+	const response = await setActive(2, "deactivate");
+
+	expect(response.status).toBe(200);
+	expect(response.body).toEqual({
+		id: 2,
+		username: "boris",
+		name: "Boris Brown",
+		active: false,
+		permissions: ["users:read"],
+		mustChangePassword: false,
+	});
+	expect((await listUsers()).body[1]).toEqual(response.body);
+	for (const cookie of [firstCookie, secondCookie]) {
+		const denied = await listUsers(cookie);
+		expect(denied.status).toBe(401);
+		expect(denied.body.error.code).toBe("UNAUTHENTICATED");
+	}
+});
+
+test("the login of a Deactivated User fails like a wrong password", async () => {
+	const { db, logIn, logLines, setActive } = await createTestApp(["*"]);
+	const { temporaryPassword } = await createUser(db, boris);
+	await setActive(2, "deactivate");
+	logLines.length = 0;
+	vi.mocked(scrypt).mockClear();
+
+	const correctPassword = await logIn("boris", temporaryPassword);
+	const hashes = vi.mocked(scrypt).mock.calls.length;
+	const wrongPassword = await logIn("boris", "wrong password");
+	expect(correctPassword.status).toBe(401);
+	expect(correctPassword.body.error.code).toBe("INVALID_CREDENTIALS");
+	expect(correctPassword.body).toEqual(wrongPassword.body);
+	expect(correctPassword.get("Set-Cookie")).toBeUndefined();
+	expect(hashes).toBe(1);
+	const reasons = logLines
+		.map((line) => JSON.parse(line).reason)
+		.filter((reason) => reason !== undefined);
+	expect(reasons).toEqual(["Deactivated User", "wrong password"]);
+});
+
+test("activation restores access with the existing password, but not the old Sessions", async () => {
+	const { db, listUsers, logIn, setActive, startSession } = await createTestApp(
+		["*"],
+	);
+	const { temporaryPassword } = await createUser(db, {
+		...boris,
+		permissions: ["users:read"],
+	});
+	const oldCookie = await startSession("boris", temporaryPassword);
+	await setActive(2, "deactivate");
+
+	const response = await setActive(2, "activate");
+
+	expect(response.status).toBe(200);
+	expect(response.body).toMatchObject({ id: 2, active: true });
+	expect((await listUsers()).body[1]).toEqual(response.body);
+	expect((await listUsers(oldCookie)).status).toBe(401);
+	const login = await logIn("boris", PASSWORD);
+	expect(login.status).toBe(200);
+	const cookie = login.get("Set-Cookie")?.[0]?.split(";")[0];
+	expect((await listUsers(cookie)).status).toBe(200);
+});
+
+const ACTIONS = ["deactivate", "activate"] as const;
+
+test.each(ACTIONS)(
+	"a User without users:set-active cannot %s",
+	async (action) => {
+		const { db, listUsers, setActive } = await createTestApp(["users:read"]);
+		await createUser(db, boris);
+
+		const response = await setActive(2, action);
+
+		expect(response.status).toBe(403);
+		expect(response.body).toEqual(forbidden);
+		expect((await listUsers()).body[1].active).toBe(true);
+	},
+);
+
+test.each(ACTIONS)("a User can %s only Users they Cover", async (action) => {
+	const { db, listUsers, setActive } = await createTestApp([
+		"users:read",
+		"users:set-active",
+	]);
+	await createUser(db, { ...boris, permissions: ["users:create"] });
+	await createUser(db, {
+		username: "clara",
+		name: "Clara Jones",
+		permissions: ["users:read", "users:set-active"],
+	});
+	const activeBefore = action === "deactivate";
+	db.update(users)
+		.set({ active: activeBefore })
+		.where(ne(users.username, "anna"))
+		.run();
+
+	const denied = await setActive(2, action);
+	expect(denied.status).toBe(403);
+	expect(denied.body).toEqual({
+		error: {
+			code: "FORBIDDEN",
+			message: "This User has Permissions that you do not hold",
+		},
+	});
+	expect((await setActive(3, action)).status).toBe(200);
+
+	const [, uncovered, covered] = (await listUsers()).body;
+	expect(uncovered.active).toBe(activeBefore);
+	expect(covered.active).toBe(!activeBefore);
+});
+
+test("the last active Administrator cannot be deactivated, also by themselves", async () => {
+	const { db, listUsers, setActive } = await createTestApp(["*"]);
+	const last = {
+		error: {
+			code: "LAST_ADMINISTRATOR",
+			message: "The last active Administrator cannot be deactivated",
+		},
+	};
+	await createUser(db, { ...boris, permissions: ["*"] });
+	expect((await setActive(2, "deactivate")).status).toBe(200);
+
+	const response = await setActive(1, "deactivate");
+	expect(response.status).toBe(409);
+	expect(response.body).toEqual(last);
+	expect((await listUsers()).body[0].active).toBe(true);
+
+	await setActive(2, "activate");
+	expect((await setActive(1, "deactivate")).status).toBe(200);
+	expect((await listUsers()).status).toBe(401);
+});
+
+test("repeating an action succeeds without a change", async () => {
+	const { db, listUsers, setActive } = await createTestApp(["*"]);
+	await createUser(db, { ...boris, permissions: ["*"] });
+
+	for (const action of ACTIONS) {
+		const first = await setActive(2, action);
+		const second = await setActive(2, action);
+		expect(second.status).toBe(200);
+		expect(second.body).toEqual(first.body);
+		expect((await listUsers()).body[1]).toEqual(first.body);
+	}
+});
+
+test.each(ACTIONS)("an unknown User cannot be found to %s", async (action) => {
+	const { setActive } = await createTestApp(["*"]);
+
+	for (const id of ["999", "0", "anna"]) {
+		const response = await setActive(id, action);
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({
+			error: { code: "NOT_FOUND", message: "User not found" },
+		});
+	}
+});
+
+test.each(ACTIONS)(
+	"%s is logged with actor, action and target",
+	async (action) => {
+		const { db, logLines, setActive } = await createTestApp(["*"]);
+		await createUser(db, boris);
+		logLines.length = 0;
+
+		await setActive(2, action);
+
+		const entries = logLines
+			.map((line) => JSON.parse(line))
+			.filter((entry) => entry.action !== undefined);
+		expect(entries).toHaveLength(1);
+		expect(entries[0]).toMatchObject({
+			level: 30,
+			actor: { id: 1, username: "anna" },
+			action: `user.${action}`,
+		});
+		expect(entries[0].target).toEqual({ id: 2, username: "boris" });
+	},
+);
+
+// Changed in the database, because the mock of `scrypt` cannot wait for a request.
+test("an actor who is deactivated while the request runs cannot create a User", async () => {
+	const { db, postUser } = await createTestApp(["*"]);
+	const { scrypt: originalScrypt } =
+		await vi.importActual<typeof import("node:crypto")>("node:crypto");
+	vi.mocked(scrypt).mockImplementationOnce((...args) => {
+		db.update(users).set({ active: false }).run();
+		originalScrypt(...args);
+	});
+
+	const response = await postUser(boris);
+
+	expect(response.status).toBe(401);
+	expect(response.body.error.code).toBe("UNAUTHENTICATED");
+	expect(db.select().from(users).all()).toHaveLength(1);
+});
+
+test("an actor who is deactivated before the body is read cannot change Permissions", async () => {
+	const { db, putPermissions } = await createTestApp(["*"]);
+	await createUser(db, boris);
+	const originalParse = JSON.parse;
+	const parse = vi.spyOn(JSON, "parse");
+	onTestFinished(() => parse.mockRestore());
+	parse.mockImplementationOnce((...args) => {
+		db.update(users).set({ active: false }).run();
+		return originalParse(...args);
+	});
+
+	const response = await putPermissions(2, ["users:read"]);
+
+	expect(response.status).toBe(401);
+	expect(db.select().from(userPermissions).all()).toEqual([
+		{ userId: 1, permission: "*" },
+	]);
+});
+
+test("a login fails if the User is deactivated while the password is checked", async () => {
+	const { db, logIn } = await createTestApp(["*"]);
+	const { scrypt: originalScrypt } =
+		await vi.importActual<typeof import("node:crypto")>("node:crypto");
+	vi.mocked(scrypt).mockImplementationOnce((...args) => {
+		db.update(users).set({ active: false }).run();
+		originalScrypt(...args);
+	});
+
+	const response = await logIn("anna", PASSWORD);
+
+	expect(response.status).toBe(401);
+	expect(response.body.error.code).toBe("INVALID_CREDENTIALS");
+	expect(response.get("Set-Cookie")).toBeUndefined();
+});
+
+test("a User who is deactivated during a password change keeps the existing password", async () => {
+	const { app, db, logIn } = await createTestApp(["*"]);
+	const login = await logIn("anna", PASSWORD);
+	const { scrypt: originalScrypt } =
+		await vi.importActual<typeof import("node:crypto")>("node:crypto");
+	vi.mocked(scrypt).mockImplementationOnce((...args) => {
+		db.update(users).set({ active: false }).run();
+		originalScrypt(...args);
+	});
+
+	const response = await request(app)
+		.put("/me/password")
+		.set("Cookie", login.get("Set-Cookie")?.[0]?.split(";")[0] ?? "")
+		.send({ currentPassword: PASSWORD, newPassword: "another password" });
+
+	expect(response.status).toBe(401);
+	expect(response.body.error.code).toBe("UNAUTHENTICATED");
+	db.update(users).set({ active: true }).run();
+	expect((await logIn("anna", PASSWORD)).status).toBe(200);
 });
