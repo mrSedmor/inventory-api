@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { userPermissions, users } from "../../db/schema.ts";
+import { deleteOtherSessions } from "../auth/sessions.ts";
 import {
 	generateTemporaryPassword,
 	hashPassword,
@@ -26,6 +27,28 @@ export const createUserSchema = z.object({
 });
 
 export type CreateUserInput = z.infer<typeof createUserSchema>;
+
+export const changePasswordSchema = z
+	.object({
+		currentPassword: z.string(),
+		newPassword: z.string().refine(
+			(password) => {
+				// Counts characters, not UTF-16 units: `length` of an emoji is 2.
+				const { length } = [...password];
+				return length >= 12 && length <= 128;
+			},
+			{ error: "New password must have 12 to 128 characters" },
+		),
+	})
+	.refine(
+		({ currentPassword, newPassword }) => newPassword !== currentPassword,
+		{
+			path: ["newPassword"],
+			error: "New password must differ from the current one",
+		},
+	);
+
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
 /** A User as the API returns it. It never has a password hash. */
 export interface User {
@@ -120,12 +143,20 @@ export function findUserById(db: Database, id: number): User | undefined {
 	};
 }
 
+/** The part of a User that goes to the log. */
+export function describeUser({ id, username }: User) {
+	return { id, username };
+}
+
 export type CredentialsCheck =
 	| { valid: true; user: User }
 	| {
 			valid: false;
 			/** For the log only: the client must not learn which one it was. */
-			reason: "unknown username" | "wrong password";
+			reason:
+				| "unknown username"
+				| "wrong password"
+				| "expired Temporary Password";
 			user?: User;
 	  };
 
@@ -134,19 +165,79 @@ export async function checkCredentials(
 	username: string,
 	password: string,
 ): Promise<CredentialsCheck> {
-	const stored = db
-		.select({ id: users.id, passwordHash: users.passwordHash })
-		.from(users)
-		.where(eq(users.username, username.toLowerCase()))
-		.get();
-	const user = stored && findUserById(db, stored.id);
-	if (!user) {
+	function readStored() {
+		return db
+			.select({
+				id: users.id,
+				passwordHash: users.passwordHash,
+				temporaryPasswordExpiresAt: users.temporaryPasswordExpiresAt,
+			})
+			.from(users)
+			.where(eq(users.username, username.toLowerCase()))
+			.get();
+	}
+
+	const checked = readStored();
+	if (!checked) {
 		// Takes as long as a real check, so that the time does not reveal the reason.
 		await hashPassword(password);
 		return { valid: false, reason: "unknown username" };
 	}
-	if (!(await verifyPassword(password, stored.passwordHash))) {
+	const matches = await verifyPassword(password, checked.passwordHash);
+
+	// Read again, because the password can have changed during the check.
+	const stored = readStored();
+	const user = findUserById(db, checked.id);
+	if (!stored || !user) {
+		// Users are never deleted.
+		throw new Error(`User ${checked.id} no longer exists`);
+	}
+	if (!matches || stored.passwordHash !== checked.passwordHash) {
 		return { valid: false, reason: "wrong password", user };
 	}
+	const { temporaryPasswordExpiresAt } = stored;
+	if (temporaryPasswordExpiresAt && temporaryPasswordExpiresAt <= new Date()) {
+		return { valid: false, reason: "expired Temporary Password", user };
+	}
 	return { valid: true, user };
+}
+
+/**
+ * Replaces the User's password and ends all their Sessions except the one with `sessionToken`.
+ * Returns `false` and changes nothing if the current password is wrong.
+ */
+export async function changePassword(
+	db: Database,
+	userId: number,
+	sessionToken: string,
+	{ currentPassword, newPassword }: ChangePasswordInput,
+): Promise<boolean> {
+	const stored = db
+		.select({ passwordHash: users.passwordHash })
+		.from(users)
+		.where(eq(users.id, userId))
+		.get();
+	if (
+		!stored ||
+		!(await verifyPassword(currentPassword, stored.passwordHash))
+	) {
+		return false;
+	}
+	const passwordHash = await hashPassword(newPassword);
+
+	return db.transaction((tx) => {
+		// The password can have changed during the hashing. Then the checked one is not current.
+		const { changes } = tx
+			.update(users)
+			.set({ passwordHash, temporaryPasswordExpiresAt: null })
+			.where(
+				and(eq(users.id, userId), eq(users.passwordHash, stored.passwordHash)),
+			)
+			.run();
+		if (changes === 0) {
+			return false;
+		}
+		deleteOtherSessions(tx, userId, sessionToken);
+		return true;
+	});
 }

@@ -404,9 +404,8 @@ test("login with a valid Session cookie replaces only that Session", async () =>
 test.each(["startup", "login"])(
 	"%s deletes expired Sessions and keeps valid ones",
 	async (event) => {
-		const setTime = fakeDate();
+		fakeDate();
 		const { db, logIn, restart } = await createTestApp();
-		setTime(24 * HOUR);
 		function insertSession(tokenHash: string, age: number, idleTime: number) {
 			const now = Date.now();
 			db.insert(sessions)
@@ -449,4 +448,71 @@ test("a valid Session survives a restart", async () => {
 	const response = await request(restart()).get("/me").set("Cookie", cookie);
 
 	expect(response.status).toBe(200);
+});
+
+test("login with a Temporary Password fails after 24 hours like a wrong password", async () => {
+	const setTime = fakeDate();
+	const { logIn, logLines } = await createTestApp();
+
+	setTime(24 * HOUR - 1);
+	const before = await logIn();
+	setTime(24 * HOUR);
+	logLines.length = 0;
+	vi.mocked(scrypt).mockClear();
+	const expired = await logIn();
+	const expiredHashes = vi.mocked(scrypt).mock.calls.length;
+	const wrongPassword = await logIn("anna", "wrong password");
+
+	expect(before.status).toBe(200);
+	expect(expired.status).toBe(401);
+	expect(expired.body.error.code).toBe("INVALID_CREDENTIALS");
+	expect(expired.body).toEqual(wrongPassword.body);
+	expect(expired.get("Set-Cookie")).toBeUndefined();
+	expect(expiredHashes).toBe(1);
+	const reasons = logLines
+		.map((line) => JSON.parse(line).reason)
+		.filter((reason) => reason !== undefined);
+	expect(reasons).toEqual(["expired Temporary Password", "wrong password"]);
+});
+
+test("a password that the User has chosen does not expire", async () => {
+	const setTime = fakeDate();
+	const { app, logIn, password } = await createTestApp();
+	const change = await request(app)
+		.put("/me/password")
+		.set("Cookie", readSessionCookie(await logIn()))
+		.send({ currentPassword: password, newPassword: "my own password" });
+	expect(change.status).toBe(204);
+
+	setTime(365 * 24 * HOUR);
+	const login = await logIn("anna", "my own password");
+
+	expect(login.status).toBe(200);
+});
+
+test("a login with the old password fails if the password changes while it is checked", async () => {
+	const { app, logIn, password } = await createTestApp();
+	const cookie = readSessionCookie(await logIn());
+	const { promise: checkStarted, resolve: markStarted } =
+		Promise.withResolvers<void>();
+	const { promise: passwordChanged, resolve: finishCheck } =
+		Promise.withResolvers<void>();
+	const { scrypt: originalScrypt } =
+		await vi.importActual<typeof import("node:crypto")>("node:crypto");
+	// Holds back the password check of the login until the change is done.
+	vi.mocked(scrypt).mockImplementationOnce((...args) => {
+		markStarted();
+		passwordChanged.then(() => originalScrypt(...args));
+	});
+
+	const login = logIn().then((response) => response);
+	await checkStarted;
+	const change = await request(app)
+		.put("/me/password")
+		.set("Cookie", cookie)
+		.send({ currentPassword: password, newPassword: "my own password" });
+	finishCheck();
+
+	expect(change.status).toBe(204);
+	expect((await login).status).toBe(401);
 });

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login and a command that creates Users, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes and a command that creates Users, but no business features.
 
 ## Requirements
 
@@ -53,15 +53,30 @@ Only `GET /health` and `POST /auth/login` work without a Session. Every other pa
 
 The cookie is always `Secure`, so the browser client needs HTTPS. Over local HTTP it may not work in Safari.
 
+## Changing the password
+
+A Temporary Password works for login for 24 hours. Until it is replaced, the User can only change the password, read `GET /me` and log out. Other endpoints return `403 PASSWORD_CHANGE_REQUIRED`.
+
+```sh
+curl -i -X PUT http://127.0.0.1:3000/me/password \
+  -H "Cookie: __Host-session=<token>" \
+  -H "Content-Type: application/json" \
+  -d '{"currentPassword":"<password>","newPassword":"<new password>"}'
+```
+
+The new password must have 12 to 128 characters and differ from the current one. A change returns `204` and ends the User's other Sessions.
+
 ## Adding an endpoint
 
 Register the route with `createProtectedRouter` and state its required Permissions. An empty list means that a Session is enough:
 
 ```ts
-routes.get("/me", [], (_req, res) => {
-	res.json(res.locals.user);
+routes.get("/items", [], (_req, res) => {
+	res.json([]);
 });
 ```
+
+The route is closed to Users with a Temporary Password, unless it is registered with the option `{ allowTemporaryPassword: true }`.
 
 A missing list stops the application at startup. Permissions are not compared yet, so a route with a non-empty list always returns `403 FORBIDDEN`.
 

@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
-import { checkCredentials, type User } from "../users/users.ts";
+import { checkCredentials, describeUser } from "../users/users.ts";
 import { createProtectedRouter } from "./protected-router.ts";
 import {
 	clearSessionCookie,
@@ -61,21 +61,25 @@ export function createAuthRouter(db: Database) {
 export function createLogoutRouter(db: Database) {
 	const routes = createProtectedRouter();
 
-	routes.post("/auth/logout", [], (req, res) => {
-		const { user, sessionToken } = res.locals;
-		deleteSession(db, sessionToken);
-		clearSessionCookie(res);
-		req.log.info(
-			{ actor: describeUser(user), action: "auth.logout", outcome: "success" },
-			"Logout succeeded",
-		);
-		res.status(204).end();
-	});
+	routes.post(
+		"/auth/logout",
+		[],
+		(req, res) => {
+			const { user, sessionToken } = res.locals;
+			deleteSession(db, sessionToken);
+			clearSessionCookie(res);
+			req.log.info(
+				{
+					actor: describeUser(user),
+					action: "auth.logout",
+					outcome: "success",
+				},
+				"Logout succeeded",
+			);
+			res.status(204).end();
+		},
+		{ allowTemporaryPassword: true },
+	);
 
 	return routes.router;
-}
-
-/** The part of a User that goes to the log. */
-function describeUser({ id, username }: User) {
-	return { id, username };
 }

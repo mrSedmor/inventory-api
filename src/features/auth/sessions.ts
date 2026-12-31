@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, lte, not, type SQL, sql } from "drizzle-orm";
+import { and, eq, lte, ne, not, type SQL, sql } from "drizzle-orm";
 import type { Database } from "../../db/database.ts";
 import { sessions } from "../../db/schema.ts";
 
@@ -70,6 +70,22 @@ export function recordActivity(db: Database, token: string) {
 export function deleteSession(db: Database, token: string) {
 	db.delete(sessions)
 		.where(eq(sessions.tokenHash, hashToken(token)))
+		.run();
+}
+
+/** Ends all Sessions of the User except the one with `keptToken`. */
+export function deleteOtherSessions(
+	db: Pick<Database, "delete">,
+	userId: number,
+	keptToken: string,
+) {
+	db.delete(sessions)
+		.where(
+			and(
+				eq(sessions.userId, userId),
+				ne(sessions.tokenHash, hashToken(keptToken)),
+			),
+		)
 		.run();
 }
 
