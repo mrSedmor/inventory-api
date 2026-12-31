@@ -1,6 +1,6 @@
 # 01: Create a User from the CLI
 
-Status: in-review
+Status: done
 Blocked by: None (can start immediately)
 Spec: `.scratch/authentication/spec.md`
 
