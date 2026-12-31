@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing and creating Users, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login, password changes, and listing and creating Users and changing their Permissions, but no business features.
 
 ## Requirements
 
@@ -83,6 +83,7 @@ The new password must have 12 to 128 characters and differ from the current one.
 | --- | --- | --- |
 | `GET /users` | `users:read` | `200` and a list of all Users |
 | `POST /users` | `users:create` | `201`, the new User and a Temporary Password |
+| `PUT /users/:id/permissions` | `users:update-permissions` | `200` and the changed User |
 
 ```sh
 curl -i http://127.0.0.1:3000/users \
@@ -94,6 +95,17 @@ curl -i http://127.0.0.1:3000/users \
 The response has the fields `user` and `temporaryPassword`. The Temporary Password is shown only once. `permissions` is required, but can be an empty list.
 
 `*` grants everything and `users:*` grants every action on Users, including ones added later. Users can grant only Permissions that they hold, otherwise the response is `403 FORBIDDEN`. For `users:*`, they need `users:*` or `*`: all single `users` Permissions are not enough. The CLI does not have this limit.
+
+`PUT /users/:id/permissions` replaces the whole set and applies from the User's next request:
+
+```sh
+curl -i -X PUT http://127.0.0.1:3000/users/2/permissions \
+  -H "Cookie: __Host-session=<token>" \
+  -H "Content-Type: application/json" \
+  -d '{"permissions":["users:read","users:create"]}'
+```
+
+The actor's Permissions must cover both the User's current set and the new one, otherwise the response is `403 FORBIDDEN`. This also applies to one's own Permissions, so Users can only reduce them. The last active Administrator cannot lose `*`: the response is `409 LAST_ADMINISTRATOR`.
 
 ## Adding an endpoint
 

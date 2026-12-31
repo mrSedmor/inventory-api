@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { userPermissions, users } from "../../db/schema.ts";
@@ -12,6 +12,10 @@ import { coversPermissions, permissionSchema } from "./permissions.ts";
 
 const TEMPORARY_PASSWORD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
+const permissionListSchema = z
+	.array(permissionSchema)
+	.transform((permissions) => [...new Set(permissions)]);
+
 export const createUserSchema = z.object({
 	username: z
 		.string()
@@ -21,12 +25,16 @@ export const createUserSchema = z.object({
 		)
 		.toLowerCase(),
 	name: z.string().trim().min(1, "Name must not be empty"),
-	permissions: z
-		.array(permissionSchema)
-		.transform((permissions) => [...new Set(permissions)]),
+	permissions: permissionListSchema,
 });
 
 export type CreateUserInput = z.infer<typeof createUserSchema>;
+
+export const updatePermissionsSchema = z.object({
+	permissions: permissionListSchema,
+});
+
+export type UpdatePermissionsInput = z.infer<typeof updatePermissionsSchema>;
 
 export const changePasswordSchema = z
 	.object({
@@ -69,6 +77,24 @@ export class UsernameTakenError extends Error {
 export class PermissionNotHeldError extends Error {
 	constructor() {
 		super("You can grant only Permissions that you hold");
+	}
+}
+
+export class UserNotCoveredError extends Error {
+	constructor() {
+		super("This User has Permissions that you do not hold");
+	}
+}
+
+export class LastAdministratorError extends Error {
+	constructor() {
+		super("The last active Administrator must keep the Permission *");
+	}
+}
+
+export class UserNotFoundError extends Error {
+	constructor() {
+		super("User not found");
 	}
 }
 
@@ -116,17 +142,81 @@ export async function createUser(
 			throw new UsernameTakenError(username);
 		}
 
-		if (permissions.length > 0) {
-			tx.insert(userPermissions)
-				.values(
-					permissions.map((permission) => ({ userId: created.id, permission })),
-				)
-				.run();
-		}
+		insertPermissions(tx, created.id, permissions);
 		return toUser(created, permissions.toSorted());
 	});
 
 	return { user, temporaryPassword };
+}
+
+/**
+ * Replaces all Permissions of the User with `userId` and returns the User.
+ * Throws `UserNotFoundError` if there is no such User, `UserNotCoveredError` if the User with
+ * `actorId` does not cover them, `PermissionNotHeldError` if the actor does not hold all the
+ * new Permissions, and `LastAdministratorError` if no active Administrator would be left.
+ */
+export function updatePermissions(
+	db: Database,
+	userId: number,
+	{ permissions }: UpdatePermissionsInput,
+	{ actorId }: { actorId: number },
+): User {
+	return db.transaction((tx) => {
+		const user = findUserById(tx, userId);
+		if (!user) {
+			throw new UserNotFoundError();
+		}
+		// Read here, because the actor's Permissions can have changed since the request started.
+		const actorPermissions = readPermissions(tx, actorId);
+		if (!coversPermissions(actorPermissions, user.permissions)) {
+			throw new UserNotCoveredError();
+		}
+		if (!coversPermissions(actorPermissions, permissions)) {
+			throw new PermissionNotHeldError();
+		}
+		if (!permissions.includes("*") && isLastAdministrator(tx, user)) {
+			throw new LastAdministratorError();
+		}
+
+		tx.delete(userPermissions).where(eq(userPermissions.userId, userId)).run();
+		insertPermissions(tx, userId, permissions);
+		return { ...user, permissions: permissions.toSorted() };
+	});
+}
+
+/** Checks that the User is an active Administrator and that there is no other one. */
+function isLastAdministrator(
+	db: Pick<Database, "select">,
+	{ id, active, permissions }: User,
+): boolean {
+	if (!active || !permissions.includes("*")) {
+		return false;
+	}
+	const other = db
+		.select({ id: users.id })
+		.from(users)
+		.innerJoin(userPermissions, eq(userPermissions.userId, users.id))
+		.where(
+			and(
+				eq(userPermissions.permission, "*"),
+				eq(users.active, true),
+				ne(users.id, id),
+			),
+		)
+		.get();
+	return other === undefined;
+}
+
+function insertPermissions(
+	db: Pick<Database, "insert">,
+	userId: number,
+	permissions: string[],
+) {
+	if (permissions.length > 0) {
+		db.insert(userPermissions)
+			.values(permissions.map((permission) => ({ userId, permission })))
+			.run();
+	}
 }
 
 /** The columns that a `User` is built from. */
@@ -138,7 +228,10 @@ const userColumns = {
 	temporaryPasswordExpiresAt: users.temporaryPasswordExpiresAt,
 };
 
-export function findUserById(db: Database, id: number): User | undefined {
+export function findUserById(
+	db: Pick<Database, "select">,
+	id: number,
+): User | undefined {
 	const row = db.select(userColumns).from(users).where(eq(users.id, id)).get();
 	if (!row) {
 		return undefined;

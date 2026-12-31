@@ -1,9 +1,10 @@
 import { scrypt } from "node:crypto";
+import { eq } from "drizzle-orm";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../../app.ts";
 import { openDatabase } from "../../db/database.ts";
-import { userPermissions } from "../../db/schema.ts";
+import { userPermissions, users } from "../../db/schema.ts";
 import { createLogger } from "../../logger.ts";
 import { createUser } from "./users.ts";
 
@@ -55,7 +56,26 @@ async function createTestApp(permissions: string[]) {
 		return request(app).post("/users").set("Cookie", cookie).send(body);
 	}
 
-	return { db, listUsers, logIn, logLines, postUser, startSession };
+	function putPermissions(
+		id: number | string,
+		permissions: unknown,
+		sessionCookie = cookie,
+	) {
+		return request(app)
+			.put(`/users/${id}/permissions`)
+			.set("Cookie", sessionCookie)
+			.send({ permissions });
+	}
+
+	return {
+		db,
+		listUsers,
+		logIn,
+		logLines,
+		postUser,
+		putPermissions,
+		startSession,
+	};
 }
 
 const forbidden = {
@@ -112,18 +132,6 @@ test.each([
 
 	expect(response.status).toBe(403);
 	expect(response.body).toEqual(forbidden);
-});
-
-// No endpoint changes Permissions yet, so they are changed in the database.
-test("a change of Permissions applies from the next request", async () => {
-	const { db, listUsers } = await createTestApp(["users:read"]);
-	expect((await listUsers()).status).toBe(200);
-
-	db.delete(userPermissions).run();
-	expect((await listUsers()).status).toBe(403);
-
-	db.insert(userPermissions).values({ userId: 1, permission: "*" }).run();
-	expect((await listUsers()).status).toBe(200);
 });
 
 const boris = { username: "boris", name: "Boris Brown", permissions: [] };
@@ -229,7 +237,7 @@ test.each([
 	},
 );
 
-// No endpoint changes Permissions yet, so they are changed in the database.
+// Changed in the database, because the mock of `scrypt` cannot wait for a request.
 test("a Permission that the actor loses while the request runs is not granted", async () => {
 	const { db, postUser } = await createTestApp(["*"]);
 	const { scrypt: originalScrypt } =
@@ -296,4 +304,244 @@ test("creating a User is logged with actor, action and target, without the passw
 	expect(entries[0].target).toEqual({ id: 2, username: "boris" });
 	expect(logLines.join()).not.toContain(temporaryPassword);
 	expect(logLines.join()).not.toContain("scrypt");
+});
+
+test("PUT /users/:id/permissions replaces the whole set and returns the User", async () => {
+	const { db, listUsers, putPermissions } = await createTestApp(["*"]);
+	await createUser(db, { ...boris, permissions: ["users:read"] });
+
+	const response = await putPermissions(2, [
+		"users:set-active",
+		"users:create",
+		"users:create",
+	]);
+
+	expect(response.status).toBe(200);
+	expect(response.body).toEqual({
+		id: 2,
+		username: "boris",
+		name: "Boris Brown",
+		active: true,
+		permissions: ["users:create", "users:set-active"],
+		mustChangePassword: true,
+	});
+	expect((await listUsers()).body[1]).toEqual(response.body);
+});
+
+test("a User without users:update-permissions cannot change Permissions", async () => {
+	const { db, listUsers, putPermissions } = await createTestApp(["users:read"]);
+	await createUser(db, boris);
+
+	const response = await putPermissions(2, ["users:read"]);
+
+	expect(response.status).toBe(403);
+	expect(response.body).toEqual(forbidden);
+	expect((await listUsers()).body[1].permissions).toEqual([]);
+});
+
+test.each([
+	[
+		["users:read", "users:update-permissions"],
+		["users:read"],
+		["users:read", "users:set-active"],
+		"You can grant only Permissions that you hold",
+	],
+	[["users:*"], [], ["*"], "You can grant only Permissions that you hold"],
+	[
+		["users:read", "users:update-permissions"],
+		["users:set-active"],
+		["users:read"],
+		"This User has Permissions that you do not hold",
+	],
+	[
+		ALL_USERS_PERMISSIONS,
+		["users:*"],
+		[],
+		"This User has Permissions that you do not hold",
+	],
+])(
+	"a User with %j cannot change %j to %j, and nothing is stored",
+	async (held, from, to, message) => {
+		const { db, listUsers, putPermissions } = await createTestApp(held);
+		await createUser(db, { ...boris, permissions: from });
+
+		const response = await putPermissions(2, to);
+
+		expect(response.status).toBe(403);
+		expect(response.body).toEqual({ error: { code: "FORBIDDEN", message } });
+		expect((await listUsers()).body[1].permissions).toEqual(from);
+	},
+);
+
+test("Users can reduce their own Permissions but cannot add any", async () => {
+	const { listUsers, putPermissions } = await createTestApp([
+		"users:read",
+		"users:create",
+		"users:update-permissions",
+	]);
+
+	const reduced = await putPermissions(1, [
+		"users:read",
+		"users:update-permissions",
+	]);
+	expect(reduced.status).toBe(200);
+	expect(reduced.body.permissions).toEqual([
+		"users:read",
+		"users:update-permissions",
+	]);
+
+	const restored = await putPermissions(1, [
+		"users:read",
+		"users:create",
+		"users:update-permissions",
+	]);
+	expect(restored.status).toBe(403);
+	expect((await listUsers()).body[0]).toEqual(reduced.body);
+});
+
+test.each([["999"], ["0"], ["-1"], ["1.0"], ["0x1"], ["anna"]])(
+	"changing the Permissions of the unknown User %s returns 404",
+	async (id) => {
+		const { listUsers, putPermissions } = await createTestApp(["*"]);
+
+		const response = await putPermissions(id, ["*", "users:read"]);
+
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({
+			error: { code: "NOT_FOUND", message: "User not found" },
+		});
+		expect((await listUsers()).body[0].permissions).toEqual(["*"]);
+	},
+);
+
+test.each([
+	["an unknown Permission", ["users:read", "itmes:read"]],
+	["an unknown wildcard", ["*:read"]],
+	["no list of Permissions", undefined],
+])(
+	"a change of Permissions with %s is rejected",
+	async (_case, permissions) => {
+		const { db, listUsers, putPermissions } = await createTestApp(["*"]);
+		await createUser(db, { ...boris, permissions: ["users:read"] });
+
+		const response = await putPermissions(2, permissions);
+
+		expect(response.status).toBe(400);
+		expect(response.body).toEqual({
+			error: { code: "VALIDATION_ERROR", message: expect.any(String) },
+		});
+		expect((await listUsers()).body[1].permissions).toEqual(["users:read"]);
+	},
+);
+
+test("a change of Permissions applies from the target's next request", async () => {
+	const { db, listUsers, putPermissions, startSession } = await createTestApp([
+		"*",
+	]);
+	const { temporaryPassword } = await createUser(db, boris);
+	const cookie = await startSession("boris", temporaryPassword);
+	expect((await listUsers(cookie)).status).toBe(403);
+
+	await putPermissions(2, ["users:read"]);
+	expect((await listUsers(cookie)).status).toBe(200);
+
+	await putPermissions(2, []);
+	expect((await listUsers(cookie)).status).toBe(403);
+});
+
+test("two Administrators can change each other's Permissions", async () => {
+	const { db, putPermissions, startSession } = await createTestApp(["*"]);
+	const { temporaryPassword } = await createUser(db, {
+		...boris,
+		permissions: ["*"],
+	});
+	const cookie = await startSession("boris", temporaryPassword);
+
+	const byAnna = await putPermissions(2, ["*", "users:read"]);
+	expect(byAnna.status).toBe(200);
+	expect(byAnna.body.permissions).toEqual(["*", "users:read"]);
+
+	const byBoris = await putPermissions(1, ["users:read"], cookie);
+	expect(byBoris.status).toBe(200);
+	expect(byBoris.body.permissions).toEqual(["users:read"]);
+});
+
+const lastAdministrator = {
+	error: {
+		code: "LAST_ADMINISTRATOR",
+		message: "The last active Administrator must keep the Permission *",
+	},
+};
+
+test.each([[[]], [["users:*"]]])(
+	"the last Administrator cannot change their own Permissions to %j",
+	async (permissions) => {
+		const { db, listUsers, putPermissions } = await createTestApp(["*"]);
+		await createUser(db, { ...boris, permissions: ["users:*"] });
+
+		const response = await putPermissions(1, permissions);
+
+		expect(response.status).toBe(409);
+		expect(response.body).toEqual(lastAdministrator);
+		expect((await listUsers()).body[0].permissions).toEqual(["*"]);
+	},
+);
+
+test("the last Administrator can change their other Permissions", async () => {
+	const { putPermissions } = await createTestApp(["*", "users:read"]);
+
+	const response = await putPermissions(1, ["*"]);
+
+	expect(response.status).toBe(200);
+	expect(response.body.permissions).toEqual(["*"]);
+});
+
+// No endpoint deactivates Users yet, so the flag is set in the database.
+test("a Deactivated User does not count as the last active Administrator", async () => {
+	const { db, putPermissions } = await createTestApp(["*"]);
+	await createUser(db, { ...boris, permissions: ["*"] });
+	db.update(users).set({ active: false }).where(eq(users.id, 2)).run();
+
+	const ownChange = await putPermissions(1, []);
+	expect(ownChange.status).toBe(409);
+	expect(ownChange.body).toEqual(lastAdministrator);
+
+	expect((await putPermissions(2, [])).status).toBe(200);
+});
+
+test("a change of Permissions is logged with actor, action and target", async () => {
+	const { db, logLines, putPermissions } = await createTestApp(["*"]);
+	await createUser(db, boris);
+	logLines.length = 0;
+
+	await putPermissions(2, ["users:read"]);
+
+	const entries = logLines
+		.map((line) => JSON.parse(line))
+		.filter(({ action }) => action !== undefined);
+	expect(entries).toHaveLength(1);
+	expect(entries[0]).toMatchObject({
+		level: 30,
+		actor: { id: 1, username: "anna" },
+		action: "user.update-permissions",
+	});
+	expect(entries[0].target).toEqual({ id: 2, username: "boris" });
+});
+
+test("a Permission that the actor loses before the body is read is not granted", async () => {
+	const { db, putPermissions } = await createTestApp(["*"]);
+	await createUser(db, boris);
+	const originalParse = JSON.parse;
+	const parse = vi.spyOn(JSON, "parse");
+	onTestFinished(() => parse.mockRestore());
+	// The body is parsed after the authentication, which has read the old Permissions.
+	parse.mockImplementationOnce((...args) => {
+		db.delete(userPermissions).run();
+		return originalParse(...args);
+	});
+
+	const response = await putPermissions(2, ["users:read"]);
+
+	expect(response.status).toBe(403);
+	expect(db.select().from(userPermissions).all()).toEqual([]);
 });
