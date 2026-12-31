@@ -1,6 +1,6 @@
 # 06: List and create Users through the API
 
-Status: ready-for-agent
+Status: done
 Blocked by: 04
 Spec: `.scratch/authentication/spec.md`
 ADR: `docs/adr/0001-users-manage-only-users-they-cover.md`
