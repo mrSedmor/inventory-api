@@ -1,6 +1,6 @@
 # 04: Replace a Temporary Password and change own password
 
-Status: ready-for-agent
+Status: done
 Blocked by: 02
 Spec: `.scratch/authentication/spec.md`
 
