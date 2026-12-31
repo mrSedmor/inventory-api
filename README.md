@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection and `GET /health`, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health` and a command that creates Users, but no business features.
 
 ## Requirements
 
@@ -17,19 +17,32 @@ npm run dev
 
 To change the settings, copy `.env.example` to `.env`.
 
+## Creating the first Administrator
+
+There is no public registration. Create the first Administrator, a User with the `*` Permission, on the server:
+
+```sh
+npm run cli create-user anna "Anna Smith" "*"
+```
+
+The command prints a Temporary Password. It is shown only once and expires after 24 hours.
+
+The arguments are the username, the name and zero or more Permissions. Keep the quotes around `*`, otherwise the shell can replace it with file names. The command uses the same settings as the server and creates the database if it does not exist. It writes its log to stderr.
+
 ## Scripts
 
 | Command               | Purpose                                                 |
 | --------------------- | ------------------------------------------------------- |
 | `npm run dev`         | Start with automatic restart and readable logs          |
 | `npm start`           | Start with JSON logs                                    |
+| `npm run cli`         | Run an administration command, such as `create-user`    |
 | `npm test`            | Run the tests once                                      |
 | `npm run typecheck`   | Check the types                                         |
 | `npm run lint`        | Check the code with Biome                               |
 | `npm run lint:fix`    | Fix formatting and safe lint problems                   |
 | `npm run db:generate` | Create a migration after a change in `src/db/schema.ts` |
 
-The server applies pending migrations when it starts.
+The server and the CLI apply pending migrations when they start.
 
 ## Structure
 
@@ -37,4 +50,6 @@ The server applies pending migrations when it starts.
 - `src/db/`: database connection and schema
 - `src/app.ts`: builds the Express app
 - `src/server.ts`: opens the database and starts the server
+- `src/cli.ts`: the CLI commands
+- `src/cli-main.ts`: opens the database and runs a CLI command
 - `drizzle/`: generated migrations, committed to git

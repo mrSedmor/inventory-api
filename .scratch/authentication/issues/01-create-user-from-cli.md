@@ -1,6 +1,6 @@
 # 01: Create a User from the CLI
 
-Status: ready-for-agent
+Status: in-review
 Blocked by: None (can start immediately)
 Spec: `.scratch/authentication/spec.md`
 
