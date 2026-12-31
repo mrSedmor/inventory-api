@@ -2,9 +2,12 @@ import express from "express";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
+import type { AuthenticatedLocals } from "../auth/authenticate.ts";
 import { createProtectedRouter } from "../auth/protected-router.ts";
 import {
+	type Actor,
 	ActorDeactivatedError,
+	ActorSessionEndedError,
 	createUser,
 	createUserSchema,
 	describeUser,
@@ -38,7 +41,7 @@ export function createUsersRouter(db: Database) {
 
 		const actor = res.locals.user;
 		const { user, temporaryPassword } = await createUser(db, input.data, {
-			actorId: actor.id,
+			actor: toActor(res.locals),
 		}).catch((error) => {
 			throw toApiError(error);
 		});
@@ -72,7 +75,7 @@ export function createUsersRouter(db: Database) {
 			let user: User;
 			try {
 				user = updatePermissions(db, parseUserId(req.params.id), input.data, {
-					actorId: actor.id,
+					actor: toActor(res.locals),
 				});
 			} catch (error) {
 				throw toApiError(error);
@@ -97,7 +100,7 @@ export function createUsersRouter(db: Database) {
 			let user: User;
 			try {
 				user = setActive(db, parseUserId(req.params.id), active, {
-					actorId: actor.id,
+					actor: toActor(res.locals),
 				});
 			} catch (error) {
 				throw toApiError(error);
@@ -123,7 +126,7 @@ export function createUsersRouter(db: Database) {
 			let reset: Awaited<ReturnType<typeof resetPassword>>;
 			try {
 				reset = await resetPassword(db, parseUserId(req.params.id), {
-					actorId: actor.id,
+					actor: toActor(res.locals),
 				});
 			} catch (error) {
 				throw toApiError(error);
@@ -145,6 +148,10 @@ export function createUsersRouter(db: Database) {
 	return routes.router;
 }
 
+function toActor({ user, sessionToken }: AuthenticatedLocals): Actor {
+	return { id: user.id, sessionToken };
+}
+
 /** Reads a User id from a path. Throws `UserNotFoundError` if no User can have it. */
 function parseUserId(value: unknown): number {
 	if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
@@ -155,7 +162,10 @@ function parseUserId(value: unknown): number {
 
 /** Turns the expected failures into responses. Returns any other error unchanged. */
 function toApiError(error: unknown): unknown {
-	if (error instanceof ActorDeactivatedError) {
+	if (
+		error instanceof ActorDeactivatedError ||
+		error instanceof ActorSessionEndedError
+	) {
 		return new ApiError(401, "UNAUTHENTICATED", error.message);
 	}
 	if (

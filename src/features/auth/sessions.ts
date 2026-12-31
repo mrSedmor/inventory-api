@@ -40,7 +40,7 @@ export function createSession(
 }
 
 /** Returns the Session with this token if it has not expired. */
-export function findSession(db: Database, token: string) {
+export function findSession(db: Pick<Database, "select">, token: string) {
 	return db
 		.select({ userId: sessions.userId })
 		.from(sessions)

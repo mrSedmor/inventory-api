@@ -3,9 +3,10 @@ import { eq, ne } from "drizzle-orm";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../../app.ts";
-import { openDatabase } from "../../db/database.ts";
-import { userPermissions, users } from "../../db/schema.ts";
+import { type Database, openDatabase } from "../../db/database.ts";
+import { sessions, userPermissions, users } from "../../db/schema.ts";
 import { createLogger } from "../../logger.ts";
+import { createSession } from "../auth/sessions.ts";
 import { createUser } from "./users.ts";
 
 // Keeps the real functions, but lets a test hold back a call of `scrypt`.
@@ -99,6 +100,9 @@ async function createTestApp(permissions: string[]) {
 
 const forbidden = {
 	error: { code: "FORBIDDEN", message: "Permission denied" },
+};
+const unauthenticated = {
+	error: { code: "UNAUTHENTICATED", message: "Authentication required" },
 };
 
 test("GET /users returns all Users with their Permissions and state", async () => {
@@ -1012,3 +1016,106 @@ test.each([
 		expect((await logIn("boris", temporaryPassword)).status).toBe(200);
 	},
 );
+
+const SESSION_ENDS = [
+	["ends", false],
+	["is replaced by a new login", true],
+] as const;
+
+/** Ends all Sessions of `anna`, as a password reset does, and can start a new one. */
+function endSessions(db: Database, loginAgain: boolean) {
+	db.delete(sessions).run();
+	if (loginAgain) {
+		createSession(db, 1);
+	}
+}
+
+function readActions(logLines: string[]) {
+	return logLines
+		.map((line) => JSON.parse(line).action)
+		.filter((action) => action !== undefined);
+}
+
+test.each(SESSION_ENDS)(
+	"an actor whose Session %s while the request runs cannot create a User",
+	async (_case, loginAgain) => {
+		const { db, logLines, postUser } = await createTestApp(["*"]);
+		const { scrypt: originalScrypt } =
+			await vi.importActual<typeof import("node:crypto")>("node:crypto");
+		vi.mocked(scrypt).mockImplementationOnce((...args) => {
+			endSessions(db, loginAgain);
+			originalScrypt(...args);
+		});
+		logLines.length = 0;
+
+		const response = await postUser(boris);
+
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual(unauthenticated);
+		expect(db.select().from(users).all()).toHaveLength(1);
+		expect(readActions(logLines)).toEqual([]);
+	},
+);
+
+test.each(SESSION_ENDS)(
+	"an actor whose Session %s before the body is read cannot change Permissions",
+	async (_case, loginAgain) => {
+		const { db, logLines, putPermissions } = await createTestApp(["*"]);
+		await createUser(db, boris);
+		const originalParse = JSON.parse;
+		const parse = vi.spyOn(JSON, "parse");
+		onTestFinished(() => parse.mockRestore());
+		// The body is parsed after the authentication.
+		parse.mockImplementationOnce((...args) => {
+			endSessions(db, loginAgain);
+			return originalParse(...args);
+		});
+		logLines.length = 0;
+
+		const response = await putPermissions(2, ["users:read"]);
+
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual(unauthenticated);
+		expect(db.select().from(userPermissions).all()).toEqual([
+			{ userId: 1, permission: "*" },
+		]);
+		expect(readActions(logLines)).toEqual([]);
+	},
+);
+
+test.each(SESSION_ENDS)(
+	"an actor whose Session %s while the request runs cannot reset a password",
+	async (_case, loginAgain) => {
+		const { db, logIn, logLines, resetPassword } = await createTestApp(["*"]);
+		const { temporaryPassword } = await createUser(db, boris);
+		const { scrypt: originalScrypt } =
+			await vi.importActual<typeof import("node:crypto")>("node:crypto");
+		vi.mocked(scrypt).mockImplementationOnce((...args) => {
+			endSessions(db, loginAgain);
+			originalScrypt(...args);
+		});
+		logLines.length = 0;
+
+		const response = await resetPassword(2);
+
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual(unauthenticated);
+		expect(readActions(logLines)).toEqual([]);
+		expect((await logIn("boris", temporaryPassword)).status).toBe(200);
+	},
+);
+
+test("an actor whose Session ends does not learn whether a User exists", async () => {
+	const { db, resetPassword } = await createTestApp(["*"]);
+	const { scrypt: originalScrypt } =
+		await vi.importActual<typeof import("node:crypto")>("node:crypto");
+	vi.mocked(scrypt).mockImplementationOnce((...args) => {
+		endSessions(db, false);
+		originalScrypt(...args);
+	});
+
+	const response = await resetPassword(999);
+
+	expect(response.status).toBe(401);
+	expect(response.body).toEqual(unauthenticated);
+});

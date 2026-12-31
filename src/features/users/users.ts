@@ -2,7 +2,11 @@ import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { userPermissions, users } from "../../db/schema.ts";
-import { deleteAllSessions, deleteOtherSessions } from "../auth/sessions.ts";
+import {
+	deleteAllSessions,
+	deleteOtherSessions,
+	findSession,
+} from "../auth/sessions.ts";
 import {
 	generateTemporaryPassword,
 	hashPassword,
@@ -68,6 +72,12 @@ export interface User {
 	mustChangePassword: boolean;
 }
 
+/** The User who does an action, and the Session that their request belongs to. */
+export interface Actor {
+	id: number;
+	sessionToken: string;
+}
+
 export class UsernameTakenError extends Error {
 	constructor(username: string) {
 		super(`Username "${username}" is already taken`);
@@ -99,6 +109,13 @@ export class ActorDeactivatedError extends Error {
 	}
 }
 
+/** The Session of the request ended after the request was authenticated. */
+export class ActorSessionEndedError extends Error {
+	constructor() {
+		super("Authentication required");
+	}
+}
+
 export class LastAdministratorError extends Error {
 	constructor(consequence: string) {
 		super(`The last active Administrator ${consequence}`);
@@ -113,14 +130,14 @@ export class UserNotFoundError extends Error {
 
 /**
  * Stores a new User and returns their Temporary Password, which cannot be read again.
- * Throws `UsernameTakenError` if the username exists, and `PermissionNotHeldError` if the
- * User with `actorId` does not hold all the Permissions, and `ActorDeactivatedError` if they
- * are deactivated. Without `actorId`, as in the CLI, any Permissions can be granted.
+ * Throws `UsernameTakenError` if the username exists, `PermissionNotHeldError` if the actor
+ * does not hold all the Permissions, and the errors of `readActorPermissions`.
+ * Without an actor, as in the CLI, any Permissions can be granted.
  */
 export async function createUser(
 	db: Database,
 	{ username, name, permissions }: CreateUserInput,
-	{ actorId }: { actorId?: number } = {},
+	{ actor }: { actor?: Actor } = {},
 ) {
 	const temporaryPassword = generateTemporaryPassword();
 	const passwordHash = await hashPassword(temporaryPassword);
@@ -132,8 +149,8 @@ export async function createUser(
 	const user = db.transaction((tx) => {
 		// Read here, because the actor's Permissions can have changed during the hashing.
 		if (
-			actorId !== undefined &&
-			!coversPermissions(readActorPermissions(tx, actorId), permissions)
+			actor &&
+			!coversPermissions(readActorPermissions(tx, actor), permissions)
 		) {
 			throw new PermissionNotHeldError();
 		}
@@ -164,24 +181,24 @@ export async function createUser(
 
 /**
  * Replaces all Permissions of the User with `userId` and returns the User.
- * Throws `UserNotFoundError` if there is no such User, `UserNotCoveredError` if the User with
- * `actorId` does not cover them, `PermissionNotHeldError` if the actor does not hold all the
- * new Permissions, `ActorDeactivatedError` if the actor is deactivated, and
- * `LastAdministratorError` if no active Administrator would be left.
+ * Throws `UserNotFoundError` if there is no such User, `UserNotCoveredError` if the actor does
+ * not cover them, `PermissionNotHeldError` if the actor does not hold all the new Permissions,
+ * `LastAdministratorError` if no active Administrator would be left, and the errors of
+ * `readActorPermissions`.
  */
 export function updatePermissions(
 	db: Database,
 	userId: number,
 	{ permissions }: UpdatePermissionsInput,
-	{ actorId }: { actorId: number },
+	{ actor }: { actor: Actor },
 ): User {
 	return db.transaction((tx) => {
+		// Read here, because the actor's Permissions can have changed since the request started.
+		const actorPermissions = readActorPermissions(tx, actor);
 		const user = findUserById(tx, userId);
 		if (!user) {
 			throw new UserNotFoundError();
 		}
-		// Read here, because the actor's Permissions can have changed since the request started.
-		const actorPermissions = readActorPermissions(tx, actorId);
 		if (!coversPermissions(actorPermissions, user.permissions)) {
 			throw new UserNotCoveredError();
 		}
@@ -201,23 +218,22 @@ export function updatePermissions(
 /**
  * Activates or deactivates the User with `userId` and returns the User.
  * Deactivation ends all their Sessions. Throws `UserNotFoundError` if there is no such User,
- * `UserNotCoveredError` if the User with `actorId` does not cover them,
- * `ActorDeactivatedError` if the actor is deactivated, and `LastAdministratorError` if no active Administrator would be left.
+ * `UserNotCoveredError` if the actor does not cover them, `LastAdministratorError` if no active
+ * Administrator would be left, and the errors of `readActorPermissions`.
  */
 export function setActive(
 	db: Database,
 	userId: number,
 	active: boolean,
-	{ actorId }: { actorId: number },
+	{ actor }: { actor: Actor },
 ): User {
 	return db.transaction((tx) => {
+		const actorPermissions = readActorPermissions(tx, actor);
 		const user = findUserById(tx, userId);
 		if (!user) {
 			throw new UserNotFoundError();
 		}
-		if (
-			!coversPermissions(readActorPermissions(tx, actorId), user.permissions)
-		) {
+		if (!coversPermissions(actorPermissions, user.permissions)) {
 			throw new UserNotCoveredError();
 		}
 		if (!active && isLastAdministrator(tx, user)) {
@@ -235,17 +251,16 @@ export function setActive(
 /**
  * Gives the User with `userId` a new Temporary Password, which cannot be read again, and ends
  * all their Sessions. A Deactivated User stays deactivated.
- * Throws `UserNotFoundError` if there is no such User, `OwnPasswordResetError` if `actorId` is
- * the same User, `UserNotCoveredError` if the User with `actorId` does not cover them, and
- * `ActorDeactivatedError` if the actor is deactivated. Without `actorId`, as in the CLI, the
- * password of any User can be reset.
+ * Throws `UserNotFoundError` if there is no such User, `OwnPasswordResetError` if the actor is
+ * the same User, `UserNotCoveredError` if the actor does not cover them, and the errors of
+ * `readActorPermissions`. Without an actor, as in the CLI, the password of any User can be reset.
  */
 export async function resetPassword(
 	db: Database,
 	userId: number,
-	{ actorId }: { actorId?: number } = {},
+	{ actor }: { actor?: Actor } = {},
 ) {
-	if (actorId === userId) {
+	if (actor?.id === userId) {
 		throw new OwnPasswordResetError();
 	}
 	const temporaryPassword = generateTemporaryPassword();
@@ -255,14 +270,15 @@ export async function resetPassword(
 	);
 
 	const user = db.transaction((tx) => {
+		// Read here, because the actor's Permissions can have changed during the hashing.
+		const actorPermissions = actor && readActorPermissions(tx, actor);
 		const found = findUserById(tx, userId);
 		if (!found) {
 			throw new UserNotFoundError();
 		}
-		// Read here, because the actor's Permissions can have changed during the hashing.
 		if (
-			actorId !== undefined &&
-			!coversPermissions(readActorPermissions(tx, actorId), found.permissions)
+			actorPermissions &&
+			!coversPermissions(actorPermissions, found.permissions)
 		) {
 			throw new UserNotCoveredError();
 		}
@@ -361,18 +377,23 @@ function readPermissions(
 }
 
 /**
- * Reads the current Permissions of the User who does an action. Throws `ActorDeactivatedError`
- * if they were deactivated after the request was authenticated.
+ * Reads the current Permissions of the User who does an action. Call it in the transaction of
+ * the write. Throws `ActorDeactivatedError` if they were deactivated after the request was
+ * authenticated, and `ActorSessionEndedError` if the Session of the request has ended since.
  */
 function readActorPermissions(
 	db: Pick<Database, "select">,
-	actorId: number,
+	{ id, sessionToken }: Actor,
 ): string[] {
-	const actor = findUserById(db, actorId);
-	if (!actor?.active) {
+	const user = findUserById(db, id);
+	if (!user?.active) {
 		throw new ActorDeactivatedError();
 	}
-	return actor.permissions;
+	// A new Session of the same User does not count: they can have logged in again after a reset.
+	if (!findSession(db, sessionToken)) {
+		throw new ActorSessionEndedError();
+	}
+	return user.permissions;
 }
 
 /** Returns all Users in the order of their creation. */
