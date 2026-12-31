@@ -1,5 +1,7 @@
 import { scryptSync } from "node:crypto";
+import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
+import { createApp } from "./app.ts";
 import { runCli } from "./cli.ts";
 import { openDatabase } from "./db/database.ts";
 import { userPermissions, users } from "./db/schema.ts";
@@ -29,14 +31,26 @@ function createTestCli() {
 		return { exitCode, output };
 	}
 
-	return { db, logLines, run };
+	return { db, logger, logLines, run };
 }
 
 function readTemporaryPassword(output: string) {
 	return /^Temporary Password: (.+)$/m.exec(output)?.[1] ?? "";
 }
 
-// There is no login yet, so the stored User is read from the database.
+test("a User from create-user can log in with the printed Temporary Password", async () => {
+	const { db, logger, run } = createTestCli();
+
+	const { output } = await run("create-user", "Anna", "Anna Smith", "*");
+
+	const login = await request(createApp({ db, logger }))
+		.post("/auth/login")
+		.send({ username: "anna", password: readTemporaryPassword(output) });
+	expect(login.status).toBe(200);
+	expect(login.body).toMatchObject({ username: "anna", permissions: ["*"] });
+});
+
+// The expiry is not visible in any response, so the stored User is read from the database.
 test("create-user stores the User with a Temporary Password that expires in 24 hours", async () => {
 	vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-01T10:00:00Z") });
 	onTestFinished(() => {

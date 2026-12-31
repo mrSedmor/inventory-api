@@ -1,6 +1,6 @@
 # 02: Log in and require authentication by default
 
-Status: ready-for-agent
+Status: in-review
 Blocked by: 01
 Spec: `.scratch/authentication/spec.md`
 

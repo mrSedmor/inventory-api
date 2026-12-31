@@ -3,6 +3,7 @@ import {
 	randomInt,
 	type ScryptOptions,
 	scrypt,
+	timingSafeEqual,
 } from "node:crypto";
 import { promisify } from "node:util";
 
@@ -33,6 +34,28 @@ export async function hashPassword(password: string): Promise<string> {
 	});
 	const parameters = `ln=${COST_LOG2},r=${BLOCK_SIZE},p=${PARALLELIZATION}`;
 	return `$scrypt$${parameters}$${salt.toString("base64")}$${key.toString("base64")}`;
+}
+
+/** Checks a password against a hash from `hashPassword`, with the parameters stored in it. */
+export async function verifyPassword(
+	password: string,
+	passwordHash: string,
+): Promise<boolean> {
+	const [, , parameters = "", salt = "", key = ""] = passwordHash.split("$");
+	const [, ln, r, p] = /^ln=(\d+),r=(\d+),p=(\d+)$/.exec(parameters) ?? [];
+	const expectedKey = Buffer.from(key, "base64");
+	const actualKey = await scryptAsync(
+		password,
+		Buffer.from(salt, "base64"),
+		KEY_BYTES,
+		{
+			N: 2 ** Number(ln),
+			r: Number(r),
+			p: Number(p),
+			maxmem: MAX_MEMORY,
+		},
+	);
+	return timingSafeEqual(actualKey, expectedKey);
 }
 
 export function generateTemporaryPassword(): string {

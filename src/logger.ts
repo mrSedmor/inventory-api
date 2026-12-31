@@ -8,7 +8,11 @@ export function createLogger(
 ): Logger {
 	const options = {
 		level,
-		redact: ["req.headers.authorization", "req.headers.cookie"],
+		redact: [
+			"req.headers.authorization",
+			"req.headers.cookie",
+			'res.headers["set-cookie"]',
+		],
 	};
 	return destination ? pino(options, destination) : pino(options);
 }

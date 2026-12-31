@@ -2,21 +2,30 @@ import express from "express";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
 import { errorHandler, notFoundHandler } from "./errors.ts";
+import { createAuthRouter } from "./features/auth/auth.router.ts";
+import { authenticate } from "./features/auth/authenticate.ts";
 import { healthRouter } from "./features/health/health.router.ts";
+import { meRouter } from "./features/users/me.router.ts";
 import { createRequestLogger } from "./logger.ts";
 
 export interface AppDependencies {
-	/** Not read yet: the first feature that stores data will use it. */
 	db: Database;
 	logger: Logger;
 }
 
-export function createApp({ logger }: AppDependencies) {
+export function createApp({ db, logger }: AppDependencies) {
 	const app = express();
 
 	app.use(createRequestLogger(logger));
 
 	app.use(healthRouter);
+	app.use(createAuthRouter(db));
+
+	// Everything below needs a Session, including unknown paths.
+	// Register new routes with `createProtectedRouter`, so that they state their Permissions.
+	app.use(authenticate(db));
+
+	app.use(meRouter);
 
 	app.use(notFoundHandler);
 	app.use(errorHandler);

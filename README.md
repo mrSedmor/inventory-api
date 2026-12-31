@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health` and a command that creates Users, but no business features.
+Inventory API for a small shop. The project is currently a skeleton: it has a database connection, `GET /health`, login and a command that creates Users, but no business features.
 
 ## Requirements
 
@@ -28,6 +28,40 @@ npm run cli create-user anna "Anna Smith" "*"
 The command prints a Temporary Password. It is shown only once and expires after 24 hours.
 
 The arguments are the username, the name and zero or more Permissions. Keep the quotes around `*`, otherwise the shell can replace it with file names. The command uses the same settings as the server and creates the database if it does not exist. It writes its log to stderr.
+
+## Logging in
+
+Send the username and the password as JSON. The username works in any letter case:
+
+```sh
+curl -i http://127.0.0.1:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"anna","password":"<password>"}'
+```
+
+The response has the User's data and sets the Session cookie `__Host-session`. Browsers send it back automatically. With other clients, send it explicitly:
+
+```sh
+curl http://127.0.0.1:3000/me -H "Cookie: __Host-session=<token>"
+```
+
+`GET /me` returns the User's own data. A User can have several Sessions at the same time.
+
+Only `GET /health` and `POST /auth/login` work without a Session. Every other path returns `401 UNAUTHENTICATED`.
+
+The cookie is always `Secure`, so the browser client needs HTTPS. Over local HTTP it may not work in Safari.
+
+## Adding an endpoint
+
+Register the route with `createProtectedRouter` and state its required Permissions. An empty list means that a Session is enough:
+
+```ts
+routes.get("/me", [], (_req, res) => {
+	res.json(res.locals.user);
+});
+```
+
+A missing list stops the application at startup. Permissions are not compared yet, so a route with a non-empty list always returns `403 FORBIDDEN`.
 
 ## Scripts
 

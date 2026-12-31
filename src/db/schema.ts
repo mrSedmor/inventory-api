@@ -30,3 +30,15 @@ export const userPermissions = sqliteTable(
 	},
 	(table) => [primaryKey({ columns: [table.userId, table.permission] })],
 );
+
+export const sessions = sqliteTable("sessions", {
+	/** SHA-256 of the Session token. The token itself is never stored. */
+	tokenHash: text("token_hash").primaryKey(),
+	userId: integer("user_id")
+		.notNull()
+		.references(() => users.id),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	lastActivityAt: integer("last_activity_at", {
+		mode: "timestamp_ms",
+	}).notNull(),
+});
