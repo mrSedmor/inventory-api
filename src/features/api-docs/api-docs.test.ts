@@ -5,7 +5,8 @@ import request from "supertest";
 import { expect, onTestFinished, test } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
-import { type AppDependencies, createApp } from "../../app.ts";
+import type { AppDependencies } from "../../app.ts";
+import { createCheckedApp } from "../../checked-app.ts";
 import { openDatabase } from "../../db/database.ts";
 import type { Endpoint } from "../../endpoint.ts";
 import { createPublicRouter } from "../../public-router.ts";
@@ -18,7 +19,11 @@ function createTestApp(apiDocs?: AppDependencies["apiDocs"]) {
 	onTestFinished(() => {
 		db.$client.close();
 	});
-	const app = createApp({ db, logger: pino({ level: "silent" }), apiDocs });
+	const app = createCheckedApp({
+		db,
+		logger: pino({ level: "silent" }),
+		apiDocs,
+	});
 
 	/** Logs a new User in and returns the value for the `Cookie` request header. */
 	async function startSession() {

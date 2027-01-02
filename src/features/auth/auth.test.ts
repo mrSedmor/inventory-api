@@ -1,7 +1,7 @@
 import { createHash, scrypt } from "node:crypto";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { createApp } from "../../app.ts";
+import { createCheckedApp } from "../../checked-app.ts";
 import { openDatabase } from "../../db/database.ts";
 import { sessions } from "../../db/schema.ts";
 import { createLogger } from "../../logger.ts";
@@ -19,7 +19,7 @@ async function createTestApp({ trustProxy }: { trustProxy?: number } = {}) {
 	const logger = createLogger("trace", {
 		write: (line) => logLines.push(line),
 	});
-	const app = createApp({ db, logger, trustProxy });
+	const app = createCheckedApp({ db, logger, trustProxy });
 	const { temporaryPassword: password } = await createUser(db, {
 		username: "anna",
 		name: "Anna Smith",
@@ -34,7 +34,7 @@ async function createTestApp({ trustProxy }: { trustProxy?: number } = {}) {
 
 	/** Starts the application again with the same database. */
 	function restart() {
-		return createApp({ db, logger });
+		return createCheckedApp({ db, logger });
 	}
 
 	return { app, db, logIn, logLines, password, restart };

@@ -2,7 +2,7 @@ import { scrypt } from "node:crypto";
 import { eq, ne } from "drizzle-orm";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { createApp } from "../../app.ts";
+import { createCheckedApp } from "../../checked-app.ts";
 import { type Database, openDatabase } from "../../db/database.ts";
 import { sessions, userPermissions, users } from "../../db/schema.ts";
 import { createLogger } from "../../logger.ts";
@@ -24,7 +24,7 @@ async function createTestApp(permissions: string[]) {
 	const logger = createLogger("trace", {
 		write: (line) => logLines.push(line),
 	});
-	const app = createApp({ db, logger });
+	const app = createCheckedApp({ db, logger });
 	const { temporaryPassword } = await createUser(db, {
 		username: "anna",
 		name: "Anna Smith",

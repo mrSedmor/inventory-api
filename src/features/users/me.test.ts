@@ -1,6 +1,6 @@
 import request from "supertest";
 import { expect, onTestFinished, test } from "vitest";
-import { createApp } from "../../app.ts";
+import { createCheckedApp } from "../../checked-app.ts";
 import { openDatabase } from "../../db/database.ts";
 import { createLogger } from "../../logger.ts";
 import { createUser } from "./users.ts";
@@ -16,7 +16,7 @@ async function createTestApp() {
 	const logger = createLogger("trace", {
 		write: (line) => logLines.push(line),
 	});
-	const app = createApp({ db, logger });
+	const app = createCheckedApp({ db, logger });
 	const { temporaryPassword } = await createUser(db, {
 		username: "anna",
 		name: "Anna Smith",

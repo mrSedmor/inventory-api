@@ -1,7 +1,7 @@
 import { pino } from "pino";
 import request from "supertest";
 import { expect, onTestFinished, test } from "vitest";
-import { createApp } from "../../app.ts";
+import { createCheckedApp } from "../../checked-app.ts";
 import { openDatabase } from "../../db/database.ts";
 
 test("GET /health reports that the server is running", async () => {
@@ -9,7 +9,7 @@ test("GET /health reports that the server is running", async () => {
 	onTestFinished(() => {
 		db.$client.close();
 	});
-	const app = createApp({ db, logger: pino({ level: "silent" }) });
+	const app = createCheckedApp({ db, logger: pino({ level: "silent" }) });
 
 	const response = await request(app).get("/health");
 

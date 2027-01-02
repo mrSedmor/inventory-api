@@ -1,7 +1,7 @@
 import { pino } from "pino";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { createApp } from "./app.ts";
+import { createCheckedApp } from "./checked-app.ts";
 import { openDatabase } from "./db/database.ts";
 import { createUser } from "./features/users/users.ts";
 
@@ -10,7 +10,10 @@ function createTestApp() {
 	onTestFinished(() => {
 		db.$client.close();
 	});
-	return { app: createApp({ db, logger: pino({ level: "silent" }) }), db };
+	return {
+		app: createCheckedApp({ db, logger: pino({ level: "silent" }) }),
+		db,
+	};
 }
 
 async function createTestAppWithSession() {

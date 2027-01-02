@@ -30,6 +30,8 @@ Write commit messages in English, in Conventional Commits format, with the ticke
 
 A change that adds, changes or removes an endpoint must also update its OpenAPI description: the option `docs` of the route and the `.meta()` of its schemas. Write the texts in Ukrainian with the terms from `GLOSSARY.md`. Describe every `.refine()` rule in `.meta()`, because the document does not get it from the schema. See "Adding an endpoint" in `README.md`.
 
+API tests must build the application with `createCheckedApp` from `src/checked-app.ts`, not with `createApp`. It fails a test if a response differs from its description.
+
 ## Specs
 
 Skip the specs of completed features: they are not updated after implementation and go stale. For current behavior, read the code. A feature is completed when all its tickets are `done`.

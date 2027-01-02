@@ -1,7 +1,7 @@
 import { scryptSync } from "node:crypto";
 import request from "supertest";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { createApp } from "./app.ts";
+import { createCheckedApp } from "./checked-app.ts";
 import { runCli } from "./cli.ts";
 import { openDatabase } from "./db/database.ts";
 import { userPermissions, users } from "./db/schema.ts";
@@ -43,7 +43,7 @@ test("a User from create-user can log in with the printed Temporary Password", a
 
 	const { output } = await run("create-user", "Anna", "Anna Smith", "*");
 
-	const login = await request(createApp({ db, logger }))
+	const login = await request(createCheckedApp({ db, logger }))
 		.post("/auth/login")
 		.send({ username: "anna", password: readTemporaryPassword(output) });
 	expect(login.status).toBe(200);
@@ -225,7 +225,7 @@ test("creating a User is logged with actor, action and target, without the passw
 
 test("reset-password replaces the password of the only Administrator, in any letter case", async () => {
 	const { db, logger, logLines, run } = createTestCli();
-	const app = createApp({ db, logger });
+	const app = createCheckedApp({ db, logger });
 	const created = await run("create-user", "anna", "Anna Smith", "*");
 	const oldPassword = readTemporaryPassword(created.output);
 	const oldLogin = await request(app)

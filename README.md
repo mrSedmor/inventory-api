@@ -199,6 +199,8 @@ A missing list of Permissions or a missing description is a type error and stops
 
 A route that works without a Session is registered with `createPublicRouter`. It has the same options `body` and `docs`, but no list of Permissions.
 
+**Tests.** In a test, build the application with `createCheckedApp` from `src/checked-app.ts`, not with `createApp`. It compares every response of a described route with its description: status, error code and body. A difference fails the test at its end and is shown with the method, the path and the status. Correct the description, unless the response itself is wrong.
+
 ## Scripts
 
 | Command               | Purpose                                                 |
@@ -220,6 +222,7 @@ The server and the CLI apply pending migrations when they start.
 - `src/db/`: database connection and schema
 - `src/endpoint.ts`: the description of a route for the API documentation
 - `src/app.ts`: builds the Express app
+- `src/checked-app.ts`: builds the app for tests and checks its responses against their descriptions
 - `src/server.ts`: opens the database and starts the server
 - `src/cli.ts`: the CLI commands
 - `src/cli-main.ts`: opens the database and runs a CLI command
