@@ -1,6 +1,6 @@
 # API documentation
 
-Status: ready-for-agent
+Status: done
 
 Terms are defined in `GLOSSARY.md`, with their Ukrainian equivalents.
 

@@ -1,6 +1,6 @@
 # Authentication and user management
 
-Status: ready-for-agent
+Status: done
 
 Terms are defined in `GLOSSARY.md`. The Cover rule is explained in ADR-0001.
 

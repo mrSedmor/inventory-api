@@ -21,7 +21,7 @@ After `implement`, set the ticket's `Status:` to `in-review`, leave all changes 
 Only when the user says the review has passed:
 
 1. Commit all uncommitted changes that belong to the ticket.
-2. Set `Status:` to `done` in the ticket's Markdown file and commit that change separately.
+2. Set `Status:` to `done` in the ticket's Markdown file and commit that change separately. If all tickets of the feature are now `done`, set `Status:` to `done` in its `spec.md` in the same commit.
 3. Push the commits.
 
 Write commit messages in English, in Conventional Commits format, with the ticket's number and name as the scope: `feat(01-register): add registration endpoint`.
@@ -34,4 +34,4 @@ API tests must build the application with `createCheckedApp` from `src/checked-a
 
 ## Specs
 
-Skip the specs of completed features: they are not updated after implementation and go stale. For current behavior, read the code. A feature is completed when all its tickets are `done`.
+Skip the specs of completed features: they are not updated after implementation and go stale. For current behavior, read the code. The spec of a completed feature has `Status: done`. If you add a ticket to a completed feature, set its spec back to `ready-for-agent`.
