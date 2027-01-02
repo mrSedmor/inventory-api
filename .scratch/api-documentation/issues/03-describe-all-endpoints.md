@@ -1,6 +1,6 @@
 # 03: Describe all endpoints and require a description
 
-Status: in-review
+Status: done
 Blocked by: 02
 Spec: `.scratch/api-documentation/spec.md`
 
