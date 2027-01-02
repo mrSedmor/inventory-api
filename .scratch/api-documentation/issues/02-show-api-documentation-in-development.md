@@ -1,6 +1,6 @@
 # 02: Show the API documentation in development
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 Spec: `.scratch/api-documentation/spec.md`
 
