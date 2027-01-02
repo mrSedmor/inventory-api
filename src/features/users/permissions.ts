@@ -26,6 +26,12 @@ export const permissionSchema = z
 	.string()
 	.refine((value) => GRANTABLE_PERMISSIONS.has(value), {
 		error: ({ input }) => `Unknown Permission "${input}"`,
+	})
+	// The JSON Schema does not get the rule of `refine` by itself.
+	.meta({
+		enum: [...GRANTABLE_PERMISSIONS],
+		description:
+			"Дозвіл. `*` надає всі права, а `users:*` — усі дії з Користувачами, зокрема додані пізніше.",
 	});
 
 /** Checks for a single known Permission. Wildcards are not included. */

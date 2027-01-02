@@ -16,9 +16,16 @@ import { coversPermissions, permissionSchema } from "./permissions.ts";
 
 const TEMPORARY_PASSWORD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
+const NEW_PASSWORD_MIN_LENGTH = 12;
+const NEW_PASSWORD_MAX_LENGTH = 128;
+
 const permissionListSchema = z
 	.array(permissionSchema)
-	.transform((permissions) => [...new Set(permissions)]);
+	.transform((permissions) => [...new Set(permissions)])
+	.meta({
+		description:
+			"Повний набір Дозволів. Може бути порожнім, повтори відкидаються.",
+	});
 
 export const createUserSchema = z.object({
 	username: z
@@ -27,8 +34,15 @@ export const createUserSchema = z.object({
 			/^[a-zA-Z0-9._-]{3,32}$/,
 			"Username must have 3 to 32 characters: Latin letters, digits, '.', '_' or '-'",
 		)
-		.toLowerCase(),
-	name: z.string().trim().min(1, "Name must not be empty"),
+		.toLowerCase()
+		.meta({
+			description:
+				"Унікальне ім'я для входу: від 3 до 32 латинських літер, цифр і знаків `.`, `_`, `-`. Зберігається малими літерами.",
+		}),
+	name: z.string().trim().min(1, "Name must not be empty").meta({
+		description:
+			"Ім'я Користувача для показу. Пробіли на початку і в кінці відкидаються, після цього воно не може бути порожнім.",
+	}),
 	permissions: permissionListSchema,
 });
 
@@ -42,15 +56,30 @@ export type UpdatePermissionsInput = z.infer<typeof updatePermissionsSchema>;
 
 export const changePasswordSchema = z
 	.object({
-		currentPassword: z.string(),
-		newPassword: z.string().refine(
-			(password) => {
-				// Counts characters, not UTF-16 units: `length` of an emoji is 2.
-				const { length } = [...password];
-				return length >= 12 && length <= 128;
-			},
-			{ error: "New password must have 12 to 128 characters" },
-		),
+		currentPassword: z.string().meta({
+			description: "Поточний пароль, власний або Тимчасовий.",
+		}),
+		newPassword: z
+			.string()
+			.refine(
+				(password) => {
+					// Counts characters, not UTF-16 units: `length` of an emoji is 2.
+					const { length } = [...password];
+					return (
+						length >= NEW_PASSWORD_MIN_LENGTH &&
+						length <= NEW_PASSWORD_MAX_LENGTH
+					);
+				},
+				{
+					error: `New password must have ${NEW_PASSWORD_MIN_LENGTH} to ${NEW_PASSWORD_MAX_LENGTH} characters`,
+				},
+			)
+			// The JSON Schema does not get the rules of `refine` by itself.
+			.meta({
+				minLength: NEW_PASSWORD_MIN_LENGTH,
+				maxLength: NEW_PASSWORD_MAX_LENGTH,
+				description: "Новий пароль. Має відрізнятися від поточного.",
+			}),
 	})
 	.refine(
 		({ currentPassword, newPassword }) => newPassword !== currentPassword,
@@ -84,6 +113,12 @@ export const userSchema = z
 	.meta({ id: "User", description: "Користувач." });
 
 export type User = z.infer<typeof userSchema>;
+
+/** The Temporary Password in a response. */
+export const temporaryPasswordSchema = z.string().meta({
+	description:
+		"Тимчасовий пароль. Його показують лише один раз, і він діє 24 години.",
+});
 
 /** The User who does an action, and the Session that their request belongs to. */
 export interface Actor {

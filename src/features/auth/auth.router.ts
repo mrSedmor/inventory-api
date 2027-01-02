@@ -132,7 +132,16 @@ export function createLogoutRouter(db: Database) {
 			);
 			res.status(204).end();
 		},
-		{ allowTemporaryPassword: true },
+		{
+			allowTemporaryPassword: true,
+			docs: {
+				summary: "Вийти із системи",
+				description:
+					"Завершує поточну Сесію і видаляє її cookie. Інші Сесії Користувача залишаються активними.",
+				tag: "Сесія",
+				response: { status: 204, description: "Сесію завершено." },
+			},
+		},
 	);
 
 	return routes;

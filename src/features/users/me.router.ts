@@ -66,7 +66,22 @@ export function createMeRouter(db: Database) {
 			);
 			res.status(204).end();
 		},
-		{ body: changePasswordSchema, allowTemporaryPassword: true },
+		{
+			body: changePasswordSchema,
+			allowTemporaryPassword: true,
+			docs: {
+				summary: "Змінити власний пароль",
+				description:
+					"Замінює поточний пароль, власний або Тимчасовий, на новий. Завершує всі інші Сесії Користувача, а поточна залишається активною.",
+				tag: "Поточний Користувач",
+				response: { status: 204, description: "Пароль змінено." },
+				errors: {
+					400: {
+						INVALID_CURRENT_PASSWORD: "Поточний пароль неправильний.",
+					},
+				},
+			},
+		},
 	);
 
 	return routes;

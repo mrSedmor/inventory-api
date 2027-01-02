@@ -88,6 +88,155 @@ test("the document is valid and describes the endpoints without a Session", asyn
 	expect(paths).not.toHaveProperty("/openapi.yaml");
 });
 
+test("the document has exactly the routes that are registered in Express", async () => {
+	const { paths } = await readDocument(createTestApp(createApiDocsRouter).app);
+	// Without the documentation, so that its own two paths are not in the list.
+	const { app } = createTestApp();
+
+	const documented = Object.entries<object>(paths).flatMap(
+		([path, operations]) =>
+			Object.keys(operations).map((method) => `${method} ${path}`),
+	);
+
+	expect(documented.sort()).toEqual(listRoutes(app));
+});
+
+test("a route that bypasses the registration is in the list of Express", () => {
+	const { app } = createTestApp();
+	const before = listRoutes(app);
+	app.get("/hidden/:id", () => {});
+	app.use(express.Router().post("/nested", () => {}));
+
+	expect(listRoutes(app)).toEqual(
+		[...before, "get /hidden/{id}", "post /nested"].sort(),
+	);
+
+	app.use("/mounted", () => {});
+	expect(() => listRoutes(app)).toThrow("/mounted");
+});
+
+test.each([
+	["/auth/logout", "post", { 204: [], 401: ["UNAUTHENTICATED"] }],
+	[
+		"/me/password",
+		"put",
+		{
+			204: [],
+			400: ["VALIDATION_ERROR", "INVALID_CURRENT_PASSWORD"],
+			401: ["UNAUTHENTICATED"],
+		},
+	],
+	[
+		"/users",
+		"get",
+		{
+			200: [],
+			401: ["UNAUTHENTICATED"],
+			403: ["PASSWORD_CHANGE_REQUIRED", "FORBIDDEN"],
+		},
+	],
+	[
+		"/users",
+		"post",
+		{
+			201: [],
+			400: ["VALIDATION_ERROR"],
+			401: ["UNAUTHENTICATED"],
+			403: ["PASSWORD_CHANGE_REQUIRED", "FORBIDDEN"],
+			409: ["USERNAME_TAKEN"],
+		},
+	],
+	[
+		"/users/{id}/permissions",
+		"put",
+		{
+			200: [],
+			400: ["VALIDATION_ERROR"],
+			401: ["UNAUTHENTICATED"],
+			403: ["PASSWORD_CHANGE_REQUIRED", "FORBIDDEN"],
+			404: ["NOT_FOUND"],
+			409: ["LAST_ADMINISTRATOR"],
+		},
+	],
+	[
+		"/users/{id}/activate",
+		"post",
+		{
+			200: [],
+			400: ["VALIDATION_ERROR"],
+			401: ["UNAUTHENTICATED"],
+			403: ["PASSWORD_CHANGE_REQUIRED", "FORBIDDEN"],
+			404: ["NOT_FOUND"],
+		},
+	],
+	[
+		"/users/{id}/deactivate",
+		"post",
+		{
+			200: [],
+			400: ["VALIDATION_ERROR"],
+			401: ["UNAUTHENTICATED"],
+			403: ["PASSWORD_CHANGE_REQUIRED", "FORBIDDEN"],
+			404: ["NOT_FOUND"],
+			409: ["LAST_ADMINISTRATOR"],
+		},
+	],
+	[
+		"/users/{id}/reset-password",
+		"post",
+		{
+			200: [],
+			400: ["VALIDATION_ERROR"],
+			401: ["UNAUTHENTICATED"],
+			403: ["PASSWORD_CHANGE_REQUIRED", "FORBIDDEN"],
+			404: ["NOT_FOUND"],
+		},
+	],
+])("%s (%s) lists its exact error codes", async (path, method, codes) => {
+	const { app } = createTestApp(createApiDocsRouter);
+
+	const { paths } = await readDocument(app);
+
+	expect(readCodes(paths[path][method])).toEqual(codes);
+});
+
+test("the document shows the limits of a new password and the Permissions that can be granted", async () => {
+	const { app } = createTestApp(createApiDocsRouter);
+
+	const { paths } = await readDocument(app);
+
+	function readBody(path: string, method: string) {
+		return paths[path][method].requestBody.content["application/json"].schema;
+	}
+	const { newPassword } = readBody("/me/password", "put").properties;
+	expect(newPassword).toMatchObject({
+		type: "string",
+		minLength: 12,
+		maxLength: 128,
+		description: expect.stringContaining("відрізнятися від поточного"),
+	});
+	for (const body of [
+		readBody("/users", "post"),
+		readBody("/users/{id}/permissions", "put"),
+	]) {
+		expect(body.properties.permissions).toMatchObject({
+			type: "array",
+			items: {
+				type: "string",
+				enum: [
+					"*",
+					"users:*",
+					"users:read",
+					"users:create",
+					"users:update-permissions",
+					"users:set-active",
+					"users:reset-password",
+				],
+			},
+		});
+	}
+});
+
 test("only endpoints that need a Session have the cookie security scheme", async () => {
 	const { app } = createTestApp(createApiDocsRouter);
 
@@ -192,6 +341,54 @@ test("an own error code is added to the shared ones of the same status", async (
 		400: ["VALIDATION_ERROR", "WRONG_NAME"],
 	});
 });
+
+test("an own explanation of a shared error code is added to the shared one", async () => {
+	const routes = createProtectedRouter();
+	routes.get("/items", ["users:read"], () => {}, {
+		docs: {
+			summary: "Товари",
+			description: "Повертає товари.",
+			tag: "Товари",
+			response: { status: 204, description: "Готово." },
+			errors: { 403: { FORBIDDEN: "Склад закритий." } },
+		},
+	});
+
+	const { paths } = await documentRoutes(routes.endpoints);
+
+	expect(paths["/items"].get.responses[403].description).toContain(
+		"`FORBIDDEN`: Бракує потрібного Дозволу. Або: Склад закритий.",
+	);
+});
+
+/** What Express and its router keep about each handler. Their types do not have all of it. */
+interface Layer {
+	route?: { path: unknown; methods: Record<string, boolean> };
+	handle: { stack?: Layer[] };
+	rawPath: unknown;
+	/** Whether the handler is mounted without a path of its own. */
+	slash: boolean;
+}
+
+/** Lists the routes of Express as `get /users/{id}`, in the format of the document. */
+function listRoutes(app: express.Express): string[] {
+	function read(stack: Layer[]): string[] {
+		return stack.flatMap(({ route, handle, rawPath, slash }) => {
+			if (route) {
+				const path = String(route.path).replace(/:(\w+)/g, "{$1}");
+				return Object.keys(route.methods).map((method) => `${method} ${path}`);
+			}
+			// Such a handler can answer requests, but is not a route that can be compared.
+			if (!slash) {
+				throw new Error(
+					`Register the routes of ${rawPath} without a mount path`,
+				);
+			}
+			return read(handle.stack ?? []);
+		});
+	}
+	return read(app.router.stack as unknown as Layer[]).sort();
+}
 
 /** Returns the error codes of an operation by status. A success has none. */
 function readCodes(operation: { responses: Record<string, ResponseObject> }) {

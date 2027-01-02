@@ -24,7 +24,7 @@ To change the settings, copy `.env.example` to `.env`.
 - `http://127.0.0.1:3000/docs`: a Swagger UI page that can send requests
 - `http://127.0.0.1:3000/openapi.yaml`: the same description as an OpenAPI 3.1 document
 
-The documentation is built from the code, and its texts are in Ukrainian. It does not describe all endpoints yet. Both paths work without a Session.
+The documentation is built from the code, and its texts are in Ukrainian. Both paths work without a Session.
 
 To log in from the page, open `POST /auth/login`, press "Try it out", enter the username and the password, and press "Execute". The browser stores the Session cookie and sends it with later requests, such as `GET /me`. The "Authorize" button cannot replace the login. The requests are real and change the development database.
 
@@ -143,34 +143,61 @@ A password reset ends all Sessions of the User, and the old password stops worki
 
 ## Adding an endpoint
 
-Register the route with `createProtectedRouter` and state its required Permissions. An empty list means that a Session is enough:
+Register the route with `createProtectedRouter`. State its required Permissions and describe it for the [API documentation](#api-documentation) in the option `docs`:
 
 ```ts
-routes.get("/items", [], (_req, res) => {
-	res.json([]);
+const itemSchema = z
+	.object({
+		id: z.int().meta({ description: "Ідентифікатор товару." }),
+		name: z.string().meta({ description: "Назва товару." }),
+	})
+	.meta({ id: "Item", description: "Товар." });
+
+const createItemSchema = z.object({
+	name: z.string().trim().min(1).meta({ description: "Назва товару." }),
 });
-```
 
-The route is closed to Users with a Temporary Password, unless it is registered with the option `{ allowTemporaryPassword: true }`.
-
-The User must hold all Permissions in the list, otherwise the response is `403 FORBIDDEN`. A missing list stops the application at startup.
-
-If the endpoint has a request body, state its Zod schema in the option `body`. The registration then parses and validates the JSON, and `req.body` has the typed data:
-
-```ts
 routes.post(
 	"/items",
-	[],
+	["items:create"],
 	(req, res) => {
-		res.status(201).json({ name: req.body.name });
+		res.status(201).json(createItem(db, req.body));
 	},
-	{ body: z.object({ name: z.string() }) },
+	{
+		body: createItemSchema,
+		docs: {
+			summary: "Створити товар",
+			description: "Створює товар із заданою назвою.",
+			tag: "Товари",
+			response: {
+				status: 201,
+				description: "Товар створено.",
+				body: itemSchema,
+			},
+			errors: {
+				409: { NAME_TAKEN: "Товар із такою назвою вже існує." },
+			},
+		},
+	},
 );
 ```
 
-A route that works without a Session is registered with `createPublicRouter`. It has the same option `body`, but no list of Permissions.
+**Permissions.** The User must hold all Permissions in the list, otherwise the response is `403 FORBIDDEN`. An empty list means that a Session is enough. Add a new Permission to `KNOWN_PERMISSIONS` in `src/features/users/permissions.ts`.
 
-The option `docs` describes the route in the [API documentation](#api-documentation). The required Permissions, the need for a Session and the errors of the shared checks are added to it automatically.
+**Temporary Password.** The route is closed to Users with a Temporary Password, unless it has the option `allowTemporaryPassword: true`.
+
+**Request body.** If the endpoint has one, state its Zod schema in the option `body`. The registration then parses and validates the JSON, and `req.body` has the typed data. The documentation shows the same schema.
+
+**Description.** Write the texts in Ukrainian, with the terms from `GLOSSARY.md`:
+
+- `response.body` is the schema of the successful response. Leave it out if the response has no body.
+- `errors` has the error codes of the handler by status. The required Permissions, the need for a Session and the errors of the shared checks are added automatically. If the handler returns a shared code for one more reason, such as `FORBIDDEN`, state only that reason as a full sentence: it is added to the shared text as an alternative.
+- `params` is the schema of the path parameters, such as `:id`. It is only shown: the handler still checks them.
+- The documentation does not get the rules of `.refine()` by itself. Describe them with `.meta()`, as `newPassword` in `src/features/users/users.ts` does.
+
+A missing list of Permissions or a missing description is a type error and stops the application at startup.
+
+A route that works without a Session is registered with `createPublicRouter`. It has the same options `body` and `docs`, but no list of Permissions.
 
 ## Scripts
 

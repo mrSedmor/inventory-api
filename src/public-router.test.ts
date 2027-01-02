@@ -7,15 +7,46 @@ import { createPublicRouter } from "./public-router.ts";
 
 // Registers routes directly, because no real route has all of these cases.
 
+/** A description that says nothing about the case of a test. */
+const docs = {
+	summary: "Товар",
+	description: "Товар.",
+	tag: "Товари",
+	response: { status: 200, description: "Готово." },
+};
+
 const bodySchema = z.object({ name: z.string().trim() });
+
+test.each(["get", "post"] as const)(
+	"a public %s route without a description is an error at startup",
+	(method) => {
+		const { router, endpoints, ...register } = createPublicRouter();
+		const message = `${method.toUpperCase()} /items must have a description for the API documentation`;
+
+		expect(() => {
+			// @ts-expect-error The options are missing.
+			register[method]("/items", () => {});
+		}).toThrow(message);
+		expect(() => {
+			// @ts-expect-error The description is missing.
+			register[method]("/items", () => {}, {});
+		}).toThrow(message);
+		expect(router.stack).toEqual([]);
+		expect(endpoints).toEqual([]);
+	},
+);
 
 test.each(["get", "post"] as const)(
 	"a public %s route without a body schema runs without a Session",
 	async (method) => {
 		const routes = createPublicRouter();
-		routes[method]("/open", (_req, res) => {
-			res.json("done");
-		});
+		routes[method](
+			"/open",
+			(_req, res) => {
+				res.json("done");
+			},
+			{ docs },
+		);
 		const app = express().use(routes.router);
 
 		const response = await request(app)[method]("/open");
@@ -33,7 +64,7 @@ test("a public route with a body schema gets only valid, transformed data", asyn
 			handler(req.body.name);
 			res.json(req.body);
 		},
-		{ body: bodySchema },
+		{ body: bodySchema, docs },
 	);
 	const app = express().use(routes.router).use(errorHandler);
 

@@ -22,7 +22,10 @@ export interface RouteDocs {
 		/** The schema of the JSON body. Without it the response has no body. */
 		body?: z.ZodType;
 	};
-	/** The errors of the handler itself. */
+	/**
+	 * The errors of the handler itself. If the shared checks also return a code, its text here
+	 * is added to theirs as an alternative.
+	 */
 	errors?: EndpointErrors;
 }
 
@@ -46,11 +49,21 @@ export interface Endpoint extends RegisteredRoute, Omit<RouteDocs, "errors"> {
 	errors: EndpointErrors;
 }
 
-/** Adds the errors of the shared checks to the description of a route. */
+/**
+ * Adds the errors of the shared checks to the description of a route.
+ * Throws a `TypeError` if the description is missing or incomplete.
+ */
 export function describeEndpoint(
 	route: RegisteredRoute,
 	docs: RouteDocs,
 ): Endpoint {
+	// Node.js runs the code without type checking, so the types are not enough.
+	if (!docs?.summary || !docs.description || !docs.tag || !docs.response) {
+		throw new TypeError(
+			`${route.method.toUpperCase()} ${route.path} must have a description for the API documentation`,
+		);
+	}
+
 	const { access, body } = route;
 	const errors: EndpointErrors = {};
 	if (body || docs.params) {
@@ -72,7 +85,13 @@ export function describeEndpoint(
 		}
 	}
 	for (const [status, codes] of Object.entries(docs.errors ?? {})) {
-		errors[Number(status)] = { ...errors[Number(status)], ...codes };
+		const explained = { ...errors[Number(status)] };
+		for (const [code, text] of Object.entries(codes)) {
+			explained[code] = explained[code]
+				? `${explained[code]} Або: ${text}`
+				: text;
+		}
+		errors[Number(status)] = explained;
 	}
 	return { ...route, ...docs, errors };
 }

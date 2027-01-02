@@ -39,7 +39,8 @@ export function createApp({
 	app.use(createRequestLogger(logger));
 
 	const publicRoutes = [healthRouter, createAuthRouter(db)];
-	// Register new routes with `createProtectedRouter`, so that they state their Permissions.
+	// Register new routes with `createProtectedRouter`, so that they state their
+	// Permissions and a description.
 	const protectedRoutes = [
 		createLogoutRouter(db),
 		createMeRouter(db),

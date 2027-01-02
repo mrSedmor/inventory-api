@@ -28,7 +28,7 @@ interface RouteOptions<Body> {
 	/** Opens the route to Users who have not replaced their Temporary Password yet. */
 	allowTemporaryPassword?: boolean;
 	/** The description for the API documentation. */
-	docs?: RouteDocs;
+	docs: RouteDocs;
 }
 
 /**
@@ -41,13 +41,13 @@ type RegisterRoute = <Body = undefined>(
 	path: string,
 	permissions: readonly KnownPermission[],
 	handler: ProtectedHandler<Body>,
-	options?: RouteOptions<Body>,
+	options: RouteOptions<Body>,
 ) => void;
 
 /**
- * Creates a router whose routes must state their required Permissions.
+ * Creates a router whose routes must state their required Permissions and a description.
  * Mount `router` after `authenticate`, which checks the Session.
- * `endpoints` has the routes with a description.
+ * `endpoints` has the descriptions of the routes.
  */
 export function createProtectedRouter() {
 	const router = Router();
@@ -65,14 +65,22 @@ export function createProtectedRouter() {
 				);
 			}
 
-			const body = createBodyHandlers(options?.body);
+			const allowTemporaryPassword = options?.allowTemporaryPassword ?? false;
+			const access = { permissions, allowTemporaryPassword };
+			endpoints.push(
+				describeEndpoint(
+					{ method, path, body: options?.body, access },
+					options?.docs,
+				),
+			);
+			const body = createBodyHandlers(options.body);
 			// `authenticate` has already set the locals.
 			router[method](
 				path,
 				...body.parse,
 				(_req, res, next) => {
 					const { user } = res.locals as AuthenticatedLocals;
-					if (user.mustChangePassword && !options?.allowTemporaryPassword) {
+					if (user.mustChangePassword && !allowTemporaryPassword) {
 						throw new ApiError(
 							403,
 							"PASSWORD_CHANGE_REQUIRED",
@@ -88,11 +96,6 @@ export function createProtectedRouter() {
 				(req, res) =>
 					handler(req, res as Response<unknown, AuthenticatedLocals>),
 			);
-			if (options?.docs) {
-				const { allowTemporaryPassword = false, body, docs } = options;
-				const access = { permissions, allowTemporaryPassword };
-				endpoints.push(describeEndpoint({ method, path, body, access }, docs));
-			}
 		};
 	}
 

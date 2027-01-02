@@ -5,6 +5,14 @@ import { z } from "zod";
 import { errorHandler } from "../../errors.ts";
 import { createProtectedRouter } from "./protected-router.ts";
 
+/** A description that says nothing about the case of a test. */
+const docs = {
+	summary: "Товар",
+	description: "Товар.",
+	tag: "Товари",
+	response: { status: 200, description: "Готово." },
+};
+
 /** Builds an app with the router, as if a User had sent the request with a Session. */
 function createTestApp(
 	router: Router,
@@ -42,14 +50,44 @@ test("a route without a list of Permissions is an error at startup", () => {
 });
 
 test.each(["get", "post", "put"] as const)(
+	"a %s route without a description is an error at startup",
+	(method) => {
+		const { router, endpoints, ...register } = createProtectedRouter();
+		const message = `${method.toUpperCase()} /items must have a description for the API documentation`;
+
+		expect(() => {
+			// @ts-expect-error The options are missing.
+			register[method]("/items", [], () => {});
+		}).toThrow(message);
+		expect(() => {
+			// @ts-expect-error The description is missing.
+			register[method]("/items", [], () => {}, {});
+		}).toThrow(message);
+		expect(() => {
+			register[method]("/items", [], () => {}, {
+				// @ts-expect-error The description is incomplete.
+				docs: { summary: "Товар" },
+			});
+		}).toThrow(message);
+		expect(router.stack).toEqual([]);
+		expect(endpoints).toEqual([]);
+	},
+);
+
+test.each(["get", "post", "put"] as const)(
 	"without Permissions, a %s route runs with an empty list and is denied with a non-empty one",
 	async (method) => {
 		const protectedRouter = createProtectedRouter();
 		const deniedHandler = vi.fn();
-		protectedRouter[method]("/open", [], (_req, res) => {
-			res.json("done");
-		});
-		protectedRouter[method]("/closed", ["users:read"], deniedHandler);
+		protectedRouter[method](
+			"/open",
+			[],
+			(_req, res) => {
+				res.json("done");
+			},
+			{ docs },
+		);
+		protectedRouter[method]("/closed", ["users:read"], deniedHandler, { docs });
 		const app = createTestApp(protectedRouter.router, false);
 
 		const open = await request(app)[method]("/open");
@@ -66,9 +104,14 @@ test.each(["get", "post", "put"] as const)(
 
 test("a User must hold all Permissions of a route", async () => {
 	const { get, router } = createProtectedRouter();
-	get("/both", ["users:read", "users:create"], (_req, res) => {
-		res.json("done");
-	});
+	get(
+		"/both",
+		["users:read", "users:create"],
+		(_req, res) => {
+			res.json("done");
+		},
+		{ docs },
+	);
 
 	const one = createTestApp(router, false, ["users:read"]);
 	const both = createTestApp(router, false, ["users:read", "users:create"]);
@@ -82,15 +125,15 @@ test.each(["get", "post", "put"] as const)(
 	async (method) => {
 		const protectedRouter = createProtectedRouter();
 		const deniedHandler = vi.fn();
-		protectedRouter[method]("/default", [], deniedHandler);
-		protectedRouter[method]("/closed", ["users:read"], deniedHandler);
+		protectedRouter[method]("/default", [], deniedHandler, { docs });
+		protectedRouter[method]("/closed", ["users:read"], deniedHandler, { docs });
 		protectedRouter[method](
 			"/allowed",
 			[],
 			(_req, res) => {
 				res.json("done");
 			},
-			{ allowTemporaryPassword: true },
+			{ allowTemporaryPassword: true, docs },
 		);
 		const app = createTestApp(protectedRouter.router, true);
 
@@ -122,7 +165,7 @@ test.each(["post", "put"] as const)(
 				handler(req.body.name);
 				res.json(req.body);
 			},
-			{ body: z.object({ name: z.string().trim() }) },
+			{ body: z.object({ name: z.string().trim() }), docs },
 		);
 		const denied = createTestApp(router, false);
 		const allowed = createTestApp(router, false, ["users:create"]);
