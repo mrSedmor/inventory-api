@@ -1,6 +1,6 @@
 # 04: Check API responses against the documentation in tests
 
-Status: in-review
+Status: done
 Blocked by: 03
 Spec: `.scratch/api-documentation/spec.md`
 
