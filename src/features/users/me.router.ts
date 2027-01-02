@@ -1,5 +1,3 @@
-import express from "express";
-import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
 import { createProtectedRouter } from "../auth/protected-router.ts";
@@ -22,26 +20,16 @@ export function createMeRouter(db: Database) {
 		{ allowTemporaryPassword: true },
 	);
 
-	routes.router.put("/me/password", express.json());
 	routes.put(
 		"/me/password",
 		[],
 		async (req, res) => {
-			const input = changePasswordSchema.safeParse(req.body);
-			if (!input.success) {
-				throw new ApiError(
-					400,
-					"VALIDATION_ERROR",
-					z.prettifyError(input.error),
-				);
-			}
-
 			const { user, sessionToken } = res.locals;
 			const changed = await changePassword(
 				db,
 				user.id,
 				sessionToken,
-				input.data,
+				req.body,
 			).catch((error) => {
 				throw error instanceof ActorDeactivatedError
 					? new ApiError(401, "UNAUTHENTICATED", error.message)
@@ -65,7 +53,7 @@ export function createMeRouter(db: Database) {
 			);
 			res.status(204).end();
 		},
-		{ allowTemporaryPassword: true },
+		{ body: changePasswordSchema, allowTemporaryPassword: true },
 	);
 
 	return routes.router;

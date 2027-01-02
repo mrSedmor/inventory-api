@@ -551,6 +551,21 @@ test.each(["anna", "boris"])(
 	},
 );
 
+test("a blocked login with an invalid body returns 400", async () => {
+	const { app, logIn } = await createTestApp();
+	for (let attempt = 1; attempt <= 5; attempt++) {
+		await logIn("anna", "wrong password");
+	}
+
+	const blocked = await logIn();
+	const invalid = await request(app)
+		.post("/auth/login")
+		.send({ username: "anna" });
+
+	expect(blocked.status).toBe(429);
+	expect(invalid.status).toBe(400);
+});
+
 test("a successful login clears the count of failed logins", async () => {
 	const { logIn } = await createTestApp();
 

@@ -86,6 +86,7 @@ async function createTestApp(permissions: string[]) {
 
 	return {
 		app,
+		cookie,
 		db,
 		listUsers,
 		logIn,
@@ -454,6 +455,36 @@ test.each([
 			error: { code: "VALIDATION_ERROR", message: expect.any(String) },
 		});
 		expect((await listUsers()).body[1].permissions).toEqual(["users:read"]);
+	},
+);
+
+test.each([
+	["post", "/users"],
+	["put", "/users/1/permissions"],
+] as const)(
+	"without the Permission for %s %s, malformed JSON returns 400 and an invalid body returns 403",
+	async (method, path) => {
+		const { app, cookie } = await createTestApp(["users:read"]);
+		function send(body: string) {
+			return request(app)
+				[method](path)
+				.set("Cookie", cookie)
+				.set("Content-Type", "application/json")
+				.send(body);
+		}
+
+		const malformed = await send('{"permissions":');
+		const invalid = await send("{}");
+
+		expect(malformed.status).toBe(400);
+		expect(malformed.body).toEqual({
+			error: {
+				code: "VALIDATION_ERROR",
+				message: "Invalid request body or URL",
+			},
+		});
+		expect(invalid.status).toBe(403);
+		expect(invalid.body).toEqual(forbidden);
 	},
 );
 

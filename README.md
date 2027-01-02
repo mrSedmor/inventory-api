@@ -140,6 +140,21 @@ The route is closed to Users with a Temporary Password, unless it is registered 
 
 The User must hold all Permissions in the list, otherwise the response is `403 FORBIDDEN`. A missing list stops the application at startup.
 
+If the endpoint has a request body, state its Zod schema in the option `body`. The registration then parses and validates the JSON, and `req.body` has the typed data:
+
+```ts
+routes.post(
+	"/items",
+	[],
+	(req, res) => {
+		res.status(201).json({ name: req.body.name });
+	},
+	{ body: z.object({ name: z.string() }) },
+);
+```
+
+A route that works without a Session is registered with `createPublicRouter`. It has the same option `body`, but no list of Permissions.
+
 ## Scripts
 
 | Command               | Purpose                                                 |

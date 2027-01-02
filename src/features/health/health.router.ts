@@ -1,7 +1,9 @@
-import { Router } from "express";
+import { createPublicRouter } from "../../public-router.ts";
 
-export const healthRouter = Router();
+const routes = createPublicRouter();
 
-healthRouter.get("/health", (_req, res) => {
+routes.get("/health", (_req, res) => {
 	res.json({ status: "ok" });
 });
+
+export const healthRouter = routes.router;

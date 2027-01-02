@@ -1,7 +1,8 @@
-import express, { type Request, Router } from "express";
+import type { Request } from "express";
 import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
+import { createPublicRouter } from "../../public-router.ts";
 import { checkCredentials, describeUser } from "../users/users.ts";
 import { createLoginLimiter } from "./login-limiter.ts";
 import { createProtectedRouter } from "./protected-router.ts";
@@ -19,7 +20,7 @@ const loginSchema = z.object({
 
 /** The routes that work without a Session. */
 export function createAuthRouter(db: Database) {
-	const router = Router();
+	const routes = createPublicRouter();
 	const limiter = createLoginLimiter();
 
 	function rejectIfBlocked(req: Request, username: string) {
@@ -42,48 +43,47 @@ export function createAuthRouter(db: Database) {
 		);
 	}
 
-	router.post("/auth/login", express.json(), async (req, res) => {
-		const input = loginSchema.safeParse(req.body);
-		if (!input.success) {
-			throw new ApiError(400, "VALIDATION_ERROR", z.prettifyError(input.error));
-		}
+	routes.post(
+		"/auth/login",
+		async (req, res) => {
+			const { username, password } = req.body;
+			rejectIfBlocked(req, username);
+			const check = await checkCredentials(db, username, password);
+			// Logins sent at the same time can have reached the limit during the check.
+			// Then not even a correct password may be confirmed.
+			rejectIfBlocked(req, username);
+			if (!check.valid) {
+				limiter.recordFailure(username, req.ip);
+				// An unknown username is not logged: it can be a password typed in the wrong field.
+				req.log.warn(
+					{
+						action: "auth.login",
+						outcome: "failure",
+						reason: check.reason,
+						target: check.user && describeUser(check.user),
+					},
+					"Login failed",
+				);
+				throw new ApiError(
+					401,
+					"INVALID_CREDENTIALS",
+					"Wrong username or password",
+				);
+			}
 
-		const { username, password } = input.data;
-		rejectIfBlocked(req, username);
-		const check = await checkCredentials(db, username, password);
-		// Logins sent at the same time can have reached the limit during the check.
-		// Then not even a correct password may be confirmed.
-		rejectIfBlocked(req, username);
-		if (!check.valid) {
-			limiter.recordFailure(username, req.ip);
-			// An unknown username is not logged: it can be a password typed in the wrong field.
-			req.log.warn(
-				{
-					action: "auth.login",
-					outcome: "failure",
-					reason: check.reason,
-					target: check.user && describeUser(check.user),
-				},
-				"Login failed",
+			limiter.clear(username, req.ip);
+			const { user } = check;
+			setSessionCookie(res, createSession(db, user.id, readSessionToken(req)));
+			req.log.info(
+				{ actor: describeUser(user), action: "auth.login", outcome: "success" },
+				"Login succeeded",
 			);
-			throw new ApiError(
-				401,
-				"INVALID_CREDENTIALS",
-				"Wrong username or password",
-			);
-		}
+			res.json(user);
+		},
+		{ body: loginSchema },
+	);
 
-		limiter.clear(username, req.ip);
-		const { user } = check;
-		setSessionCookie(res, createSession(db, user.id, readSessionToken(req)));
-		req.log.info(
-			{ actor: describeUser(user), action: "auth.login", outcome: "success" },
-			"Login succeeded",
-		);
-		res.json(user);
-	});
-
-	return router;
+	return routes.router;
 }
 
 export function createLogoutRouter(db: Database) {

@@ -1,5 +1,10 @@
-import { type Request, type Response, Router } from "express";
+import { type Response, Router } from "express";
+import type { z } from "zod";
 import { ApiError } from "../../errors.ts";
+import {
+	createBodyHandlers,
+	type RequestWithBody,
+} from "../../request-body.ts";
 import {
 	coversPermissions,
 	isKnownPermission,
@@ -7,12 +12,14 @@ import {
 } from "../users/permissions.ts";
 import type { AuthenticatedLocals } from "./authenticate.ts";
 
-type ProtectedHandler = (
-	req: Request,
+type ProtectedHandler<Body> = (
+	req: RequestWithBody<Body>,
 	res: Response<unknown, AuthenticatedLocals>,
 ) => unknown;
 
-interface RouteOptions {
+interface RouteOptions<Body> {
+	/** The schema of the JSON body. The handler gets the validated data in `req.body`. */
+	body?: z.ZodType<Body>;
 	/** Opens the route to Users who have not replaced their Temporary Password yet. */
 	allowTemporaryPassword?: boolean;
 }
@@ -21,12 +28,13 @@ interface RouteOptions {
  * Registers a route that needs a Session and all of the listed Permissions.
  * An empty list means that a Session is enough.
  * Users with a Temporary Password are denied, unless the options allow them.
+ * The checks run in this order: JSON parsing, Temporary Password, Permissions, body validation.
  */
-type RegisterRoute = (
+type RegisterRoute = <Body = undefined>(
 	path: string,
 	permissions: readonly KnownPermission[],
-	handler: ProtectedHandler,
-	options?: RouteOptions,
+	handler: ProtectedHandler<Body>,
+	options?: RouteOptions<Body>,
 ) => void;
 
 /**
@@ -48,9 +56,11 @@ export function createProtectedRouter() {
 				);
 			}
 
+			const body = createBodyHandlers(options?.body);
 			// `authenticate` has already set the locals.
 			router[method](
 				path,
+				...body.parse,
 				(_req, res, next) => {
 					const { user } = res.locals as AuthenticatedLocals;
 					if (user.mustChangePassword && !options?.allowTemporaryPassword) {
@@ -65,7 +75,9 @@ export function createProtectedRouter() {
 					}
 					next();
 				},
-				(req, res) => handler(req, res as Parameters<ProtectedHandler>[1]),
+				...body.validate,
+				(req, res) =>
+					handler(req, res as Response<unknown, AuthenticatedLocals>),
 			);
 		};
 	}

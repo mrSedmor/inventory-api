@@ -1,6 +1,6 @@
 # 01: Validate request bodies at route registration
 
-Status: ready-for-agent
+Status: in-review
 Blocked by: None (can start immediately)
 Spec: `.scratch/api-documentation/spec.md`
 

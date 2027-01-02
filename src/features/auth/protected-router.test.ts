@@ -1,6 +1,7 @@
 import express, { type Router } from "express";
 import request from "supertest";
 import { expect, test, vi } from "vitest";
+import { z } from "zod";
 import { errorHandler } from "../../errors.ts";
 import { createProtectedRouter } from "./protected-router.ts";
 
@@ -106,5 +107,38 @@ test.each(["get", "post", "put"] as const)(
 		expect(deniedHandler).not.toHaveBeenCalled();
 		const allowed = await request(app)[method]("/allowed");
 		expect(allowed.status).toBe(200);
+	},
+);
+
+test.each(["post", "put"] as const)(
+	"a %s route with a body schema checks the JSON, the Permissions and then the body",
+	async (method) => {
+		const handler = vi.fn();
+		const { router, ...register } = createProtectedRouter();
+		register[method](
+			"/items",
+			["users:create"],
+			(req, res) => {
+				handler(req.body.name);
+				res.json(req.body);
+			},
+			{ body: z.object({ name: z.string().trim() }) },
+		);
+		const denied = createTestApp(router, false);
+		const allowed = createTestApp(router, false, ["users:create"]);
+		async function send(app: typeof denied, body: string) {
+			const response = await request(app)
+				[method]("/items")
+				.set("Content-Type", "application/json")
+				.send(body);
+			return [response.status, response.body.error?.code];
+		}
+
+		expect(await send(denied, "{")).toEqual([400, "VALIDATION_ERROR"]);
+		expect(await send(denied, "{}")).toEqual([403, "FORBIDDEN"]);
+		expect(await send(allowed, "{}")).toEqual([400, "VALIDATION_ERROR"]);
+		expect(handler).not.toHaveBeenCalled();
+		expect(await send(allowed, '{"name":" Box "}')).toEqual([200, undefined]);
+		expect(handler).toHaveBeenCalledWith("Box");
 	},
 );

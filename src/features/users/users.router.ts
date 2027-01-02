@@ -1,5 +1,3 @@
-import express from "express";
-import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
 import type { AuthenticatedLocals } from "../auth/authenticate.ts";
@@ -32,49 +30,38 @@ export function createUsersRouter(db: Database) {
 		res.json(listUsers(db));
 	});
 
-	routes.router.post("/users", express.json());
-	routes.post("/users", ["users:create"], async (req, res) => {
-		const input = createUserSchema.safeParse(req.body);
-		if (!input.success) {
-			throw new ApiError(400, "VALIDATION_ERROR", z.prettifyError(input.error));
-		}
+	routes.post(
+		"/users",
+		["users:create"],
+		async (req, res) => {
+			const actor = res.locals.user;
+			const { user, temporaryPassword } = await createUser(db, req.body, {
+				actor: toActor(res.locals),
+			}).catch((error) => {
+				throw toApiError(error);
+			});
 
-		const actor = res.locals.user;
-		const { user, temporaryPassword } = await createUser(db, input.data, {
-			actor: toActor(res.locals),
-		}).catch((error) => {
-			throw toApiError(error);
-		});
+			req.log.info(
+				{
+					actor: describeUser(actor),
+					action: "user.create",
+					target: describeUser(user),
+				},
+				"User created",
+			);
+			res.status(201).json({ user, temporaryPassword });
+		},
+		{ body: createUserSchema },
+	);
 
-		req.log.info(
-			{
-				actor: describeUser(actor),
-				action: "user.create",
-				target: describeUser(user),
-			},
-			"User created",
-		);
-		res.status(201).json({ user, temporaryPassword });
-	});
-
-	routes.router.put("/users/:id/permissions", express.json());
 	routes.put(
 		"/users/:id/permissions",
 		["users:update-permissions"],
 		(req, res) => {
-			const input = updatePermissionsSchema.safeParse(req.body);
-			if (!input.success) {
-				throw new ApiError(
-					400,
-					"VALIDATION_ERROR",
-					z.prettifyError(input.error),
-				);
-			}
-
 			const actor = res.locals.user;
 			let user: User;
 			try {
-				user = updatePermissions(db, parseUserId(req.params.id), input.data, {
+				user = updatePermissions(db, parseUserId(req.params.id), req.body, {
 					actor: toActor(res.locals),
 				});
 			} catch (error) {
@@ -91,6 +78,7 @@ export function createUsersRouter(db: Database) {
 			);
 			res.json(user);
 		},
+		{ body: updatePermissionsSchema },
 	);
 
 	for (const action of ["activate", "deactivate"] as const) {
