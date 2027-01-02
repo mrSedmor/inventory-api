@@ -1,4 +1,4 @@
-import { createApp } from "./app.ts";
+import { type AppDependencies, createApp } from "./app.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { type Database, openDatabase } from "./db/database.ts";
 import { createLogger } from "./logger.ts";
@@ -14,6 +14,21 @@ try {
 
 const logger = createLogger(config.LOG_LEVEL);
 
+let apiDocs: AppDependencies["apiDocs"];
+if (config.API_DOCS) {
+	try {
+		// Loaded on demand, because a production installation does not have its packages.
+		const module = await import("./features/api-docs/api-docs.router.ts");
+		apiDocs = module.createApiDocsRouter;
+	} catch (error) {
+		logger.fatal(
+			{ err: error },
+			"Could not load the API documentation. Install the development dependencies or turn API_DOCS off",
+		);
+		process.exit(1);
+	}
+}
+
 let db: Database;
 try {
 	db = openDatabase(config.DATABASE_PATH);
@@ -22,7 +37,12 @@ try {
 	process.exit(1);
 }
 
-const app = createApp({ db, logger, trustProxy: config.TRUST_PROXY });
+const app = createApp({
+	db,
+	logger,
+	trustProxy: config.TRUST_PROXY,
+	apiDocs,
+});
 
 const server = app.listen(config.PORT, config.HOST, (error) => {
 	if (error) {

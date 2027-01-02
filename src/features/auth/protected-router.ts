@@ -1,5 +1,10 @@
 import { type Response, Router } from "express";
 import type { z } from "zod";
+import {
+	describeEndpoint,
+	type Endpoint,
+	type RouteDocs,
+} from "../../endpoint.ts";
 import { ApiError } from "../../errors.ts";
 import {
 	createBodyHandlers,
@@ -22,6 +27,8 @@ interface RouteOptions<Body> {
 	body?: z.ZodType<Body>;
 	/** Opens the route to Users who have not replaced their Temporary Password yet. */
 	allowTemporaryPassword?: boolean;
+	/** The description for the API documentation. */
+	docs?: RouteDocs;
 }
 
 /**
@@ -40,9 +47,11 @@ type RegisterRoute = <Body = undefined>(
 /**
  * Creates a router whose routes must state their required Permissions.
  * Mount `router` after `authenticate`, which checks the Session.
+ * `endpoints` has the routes with a description.
  */
 export function createProtectedRouter() {
 	const router = Router();
+	const endpoints: Endpoint[] = [];
 
 	function registerWith(method: "get" | "post" | "put"): RegisterRoute {
 		return (path, permissions, handler, options) => {
@@ -79,11 +88,17 @@ export function createProtectedRouter() {
 				(req, res) =>
 					handler(req, res as Response<unknown, AuthenticatedLocals>),
 			);
+			if (options?.docs) {
+				const { allowTemporaryPassword = false, body, docs } = options;
+				const access = { permissions, allowTemporaryPassword };
+				endpoints.push(describeEndpoint({ method, path, body, access }, docs));
+			}
 		};
 	}
 
 	return {
 		router,
+		endpoints,
 		get: registerWith("get"),
 		post: registerWith("post"),
 		put: registerWith("put"),

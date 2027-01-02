@@ -6,6 +6,7 @@ import {
 	changePassword,
 	changePasswordSchema,
 	describeUser,
+	userSchema,
 } from "./users.ts";
 
 export function createMeRouter(db: Database) {
@@ -17,7 +18,19 @@ export function createMeRouter(db: Database) {
 		(_req, res) => {
 			res.json(res.locals.user);
 		},
-		{ allowTemporaryPassword: true },
+		{
+			allowTemporaryPassword: true,
+			docs: {
+				summary: "Отримати власні дані",
+				description: "Повертає дані Користувача, якому належить Сесія.",
+				tag: "Поточний Користувач",
+				response: {
+					status: 200,
+					description: "Дані Користувача.",
+					body: userSchema,
+				},
+			},
+		},
 	);
 
 	routes.put(
@@ -56,5 +69,5 @@ export function createMeRouter(db: Database) {
 		{ body: changePasswordSchema, allowTemporaryPassword: true },
 	);
 
-	return routes.router;
+	return routes;
 }

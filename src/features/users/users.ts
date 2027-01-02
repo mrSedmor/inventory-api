@@ -63,14 +63,27 @@ export const changePasswordSchema = z
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
 /** A User as the API returns it. It never has a password hash. */
-export interface User {
-	id: number;
-	username: string;
-	name: string;
-	active: boolean;
-	permissions: string[];
-	mustChangePassword: boolean;
-}
+export const userSchema = z
+	.object({
+		id: z.int().meta({ description: "Ідентифікатор Користувача." }),
+		username: z
+			.string()
+			.meta({ description: "Ім'я для входу, малими літерами." }),
+		name: z.string().meta({ description: "Ім'я Користувача для показу." }),
+		active: z
+			.boolean()
+			.meta({ description: "`false`, якщо це Деактивований Користувач." }),
+		permissions: z
+			.array(z.string())
+			.meta({ description: "Дозволи Користувача." }),
+		mustChangePassword: z.boolean().meta({
+			description:
+				"`true`, якщо Користувач ще не замінив Тимчасовий пароль на власний.",
+		}),
+	})
+	.meta({ id: "User", description: "Користувач." });
+
+export type User = z.infer<typeof userSchema>;
 
 /** The User who does an action, and the Session that their request belongs to. */
 export interface Actor {

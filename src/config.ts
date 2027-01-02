@@ -13,6 +13,11 @@ const configSchema = z.object({
 		.regex(/^\d+$/, "Must be the number of trusted proxies, 0 or more")
 		.transform(Number)
 		.default(0),
+	// Not `z.stringbool`, which also accepts values such as `1` and `yes`.
+	API_DOCS: z
+		.enum(["true", "false"])
+		.transform((value) => value === "true")
+		.default(false),
 });
 
 export type Config = z.infer<typeof configSchema>;

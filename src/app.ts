@@ -1,6 +1,7 @@
-import express from "express";
+import express, { type Router } from "express";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
+import type { Endpoint } from "./endpoint.ts";
 import { errorHandler, notFoundHandler } from "./errors.ts";
 import {
 	createAuthRouter,
@@ -18,10 +19,17 @@ export interface AppDependencies {
 	logger: Logger;
 	/** The number of trusted proxies in front of the application. By default 0. */
 	trustProxy?: number;
+	/** Creates the routes of the API documentation. Without it, they do not exist. */
+	apiDocs?: (endpoints: readonly Endpoint[]) => Router;
 }
 
 /** Builds the application. Also deletes expired Sessions, because this runs at each startup. */
-export function createApp({ db, logger, trustProxy = 0 }: AppDependencies) {
+export function createApp({
+	db,
+	logger,
+	trustProxy = 0,
+	apiDocs,
+}: AppDependencies) {
 	deleteExpiredSessions(db);
 
 	const app = express();
@@ -30,16 +38,28 @@ export function createApp({ db, logger, trustProxy = 0 }: AppDependencies) {
 
 	app.use(createRequestLogger(logger));
 
-	app.use(healthRouter);
-	app.use(createAuthRouter(db));
+	const publicRoutes = [healthRouter, createAuthRouter(db)];
+	// Register new routes with `createProtectedRouter`, so that they state their Permissions.
+	const protectedRoutes = [
+		createLogoutRouter(db),
+		createMeRouter(db),
+		createUsersRouter(db),
+	];
+
+	for (const { router } of publicRoutes) {
+		app.use(router);
+	}
+	if (apiDocs) {
+		const routes = [...publicRoutes, ...protectedRoutes];
+		app.use(apiDocs(routes.flatMap(({ endpoints }) => endpoints)));
+	}
 
 	// Everything below needs a Session, including unknown paths.
-	// Register new routes with `createProtectedRouter`, so that they state their Permissions.
 	app.use(authenticate(db));
 
-	app.use(createLogoutRouter(db));
-	app.use(createMeRouter(db));
-	app.use(createUsersRouter(db));
+	for (const { router } of protectedRoutes) {
+		app.use(router);
+	}
 
 	app.use(notFoundHandler);
 	app.use(errorHandler);

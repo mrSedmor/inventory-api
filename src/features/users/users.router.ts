@@ -133,7 +133,7 @@ export function createUsersRouter(db: Database) {
 		},
 	);
 
-	return routes.router;
+	return routes;
 }
 
 function toActor({ user, sessionToken }: AuthenticatedLocals): Actor {

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Database } from "../../db/database.ts";
 import { ApiError } from "../../errors.ts";
 import { createPublicRouter } from "../../public-router.ts";
-import { checkCredentials, describeUser } from "../users/users.ts";
+import { checkCredentials, describeUser, userSchema } from "../users/users.ts";
 import { createLoginLimiter } from "./login-limiter.ts";
 import { createProtectedRouter } from "./protected-router.ts";
 import {
@@ -14,8 +14,12 @@ import {
 import { createSession, deleteSession } from "./sessions.ts";
 
 const loginSchema = z.object({
-	username: z.string(),
-	password: z.string(),
+	username: z
+		.string()
+		.meta({ description: "Ім'я для входу, у будь-якому регістрі." }),
+	password: z
+		.string()
+		.meta({ description: "Власний або Тимчасовий пароль Користувача." }),
 });
 
 /** The routes that work without a Session. */
@@ -80,10 +84,32 @@ export function createAuthRouter(db: Database) {
 			);
 			res.json(user);
 		},
-		{ body: loginSchema },
+		{
+			body: loginSchema,
+			docs: {
+				summary: "Увійти в систему",
+				description:
+					"Починає нову Сесію і встановлює її cookie. Якщо запит уже має cookie активної Сесії, нова Сесія замінює її.\n\nПісля 5 невдалих спроб з тим самим ім'ям і з тієї самої IP-адреси вхід блокується на 15 хвилин, навіть із правильним паролем.",
+				tag: "Сесія",
+				response: {
+					status: 200,
+					description: "Вхід виконано. Відповідь містить дані Користувача.",
+					body: userSchema,
+				},
+				errors: {
+					401: {
+						INVALID_CREDENTIALS:
+							"Неправильне ім'я або пароль, Тимчасовий пароль прострочений або це Деактивований Користувач.",
+					},
+					429: {
+						TOO_MANY_LOGIN_ATTEMPTS: "Забагато невдалих спроб входу.",
+					},
+				},
+			},
+		},
 	);
 
-	return routes.router;
+	return routes;
 }
 
 export function createLogoutRouter(db: Database) {
@@ -109,5 +135,5 @@ export function createLogoutRouter(db: Database) {
 		{ allowTemporaryPassword: true },
 	);
 
-	return routes.router;
+	return routes;
 }

@@ -1,4 +1,17 @@
 import type { ErrorRequestHandler, RequestHandler, Response } from "express";
+import { z } from "zod";
+
+/** The body of every error response. */
+export const errorSchema = z
+	.object({
+		error: z.object({
+			code: z.string().meta({ description: "Код помилки для програм." }),
+			message: z
+				.string()
+				.meta({ description: "Пояснення помилки англійською мовою." }),
+		}),
+	})
+	.meta({ id: "Error", description: "Спільний формат помилок." });
 
 /** An expected failure that the client is told about. */
 export class ApiError extends Error {

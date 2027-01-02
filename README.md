@@ -17,6 +17,21 @@ npm run dev
 
 To change the settings, copy `.env.example` to `.env`.
 
+## API documentation
+
+`npm run dev` also serves the documentation of the API:
+
+- `http://127.0.0.1:3000/docs`: a Swagger UI page that can send requests
+- `http://127.0.0.1:3000/openapi.yaml`: the same description as an OpenAPI 3.1 document
+
+The documentation is built from the code, and its texts are in Ukrainian. It does not describe all endpoints yet. Both paths work without a Session.
+
+To log in from the page, open `POST /auth/login`, press "Try it out", enter the username and the password, and press "Execute". The browser stores the Session cookie and sends it with later requests, such as `GET /me`. The "Authorize" button cannot replace the login. The requests are real and change the development database.
+
+The setting `API_DOCS` turns the documentation on with `true` and off with `false`, which is the default. When it is off, both paths behave like unknown paths. `npm run dev` turns it on through `dev.env`, which is committed to git. Your own `.env` overrides `dev.env`: set `API_DOCS=false` there to check the production behavior. `npm start` does not read `dev.env`.
+
+The documentation needs development dependencies. If it is on and they are not installed, the server does not start.
+
 ## Creating the first Administrator
 
 There is no public registration. Create the first Administrator, a User with the `*` Permission, on the server:
@@ -61,7 +76,7 @@ curl http://127.0.0.1:3000/me -H "Cookie: __Host-session=<token>"
 
 A Session ends 24 hours after login or after 30 minutes without requests. Activity is recorded at most once in 5 minutes, so an idle Session can end up to 5 minutes earlier. `POST /auth/logout` ends the current Session and returns `204`. A login that sends a valid Session cookie replaces that Session.
 
-Only `GET /health` and `POST /auth/login` work without a Session. Every other path returns `401 UNAUTHENTICATED`.
+Only `GET /health` and `POST /auth/login` work without a Session, and also the [API documentation](#api-documentation) when it is on. Every other path returns `401 UNAUTHENTICATED`.
 
 The cookie is always `Secure`, so the browser client needs HTTPS. Over local HTTP it may not work in Safari.
 
@@ -155,6 +170,8 @@ routes.post(
 
 A route that works without a Session is registered with `createPublicRouter`. It has the same option `body`, but no list of Permissions.
 
+The option `docs` describes the route in the [API documentation](#api-documentation). The required Permissions, the need for a Session and the errors of the shared checks are added to it automatically.
+
 ## Scripts
 
 | Command               | Purpose                                                 |
@@ -174,6 +191,7 @@ The server and the CLI apply pending migrations when they start.
 
 - `src/features/<feature>/`: routes, logic and tests of one feature
 - `src/db/`: database connection and schema
+- `src/endpoint.ts`: the description of a route for the API documentation
 - `src/app.ts`: builds the Express app
 - `src/server.ts`: opens the database and starts the server
 - `src/cli.ts`: the CLI commands
